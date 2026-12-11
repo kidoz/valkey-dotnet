@@ -34,6 +34,10 @@ build-release:
 test:
     dotnet test --project {{ tests }}
 
+# Build and run the server-free suite with only the .NET 11 runtime.
+test-net11:
+    dotnet test --project {{ tests }} --framework net11.0
+
 # Run the live suite against a disposable server. Skips when no endpoint is set.
 test-live endpoint="127.0.0.1:6379":
     VALKEYDOTNET_ENDPOINT={{ endpoint }} dotnet run --project {{ integration_tests }}
