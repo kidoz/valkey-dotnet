@@ -73,6 +73,9 @@ expires after enqueue, the background reader still drains the late reply, so unr
 the connection remain usable. Do not blindly retry a mutation when `DeliveryStatus` is
 `MayHaveBeenSent`.
 
+For standalone transaction batches, reconnect after a timeout with an unresolved `MULTI`.
+The client closes that socket to prevent another caller from joining the transaction.
+
 Caller cancellation is intentionally stronger. Cancelling before enqueue sends nothing. Cancelling
 after enqueue throws `ValkeyCommandCanceledException`, reports `MayHaveBeenSent`, and invalidates the
 connection because the stream may sit between protocol frames. Prefer the explicit deadline method

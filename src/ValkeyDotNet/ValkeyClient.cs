@@ -38,6 +38,11 @@ public sealed partial class ValkeyClient : IAsyncDisposable
             "READONLY",
             "READWRITE",
             "ASKING",
+            "MULTI",
+            "EXEC",
+            "DISCARD",
+            "WATCH",
+            "UNWATCH",
         ],
         StringComparer.Ordinal
     );
@@ -184,15 +189,16 @@ public sealed partial class ValkeyClient : IAsyncDisposable
         EnsureSupported(command);
         ThrowIfDisposed();
         cancellationToken.ThrowIfCancellationRequested();
-        var response = await SendMultiplexedAsync(RespWriter.Encode(command), timeout, cancellationToken)
+        var startedAt = Stopwatch.GetTimestamp();
+        var response = await SendMultiplexedAsync(RespWriter.Encode(command), timeout, startedAt, cancellationToken)
             .ConfigureAwait(false);
         response.ThrowIfError();
         return response;
     }
 
     /// <summary>
-    /// Writes all commands as one contiguous batch without awaiting individual replies. Error replies
-    /// are returned in place so the batch remains synchronized; call ThrowIfError on each result.
+    /// Writes a contiguous batch and returns positional errors. A complete MULTI to EXEC or DISCARD
+    /// batch waits for MULTI approval first. Rejection throws without sending the transaction body.
     /// </summary>
     public async Task<IReadOnlyList<RespValue>> ExecutePipelineAsync(
         IEnumerable<ValkeyCommand> commands,
@@ -200,9 +206,9 @@ public sealed partial class ValkeyClient : IAsyncDisposable
     ) => await ExecutePipelineCoreAsync(commands, timeout: null, cancellationToken).ConfigureAwait(false);
 
     /// <summary>
-    /// Executes a contiguous command batch with an isolated deadline. Expiry never abandons unread
-    /// positional replies; the background reader drains the entire batch before later replies, or
-    /// terminates the connection after <see cref="ValkeyClientOptions.ResponseDrainTimeout"/>.
+    /// One deadline includes enumeration, encoding, admission and execution. Ordinary batches drain
+    /// late replies within <see cref="ValkeyClientOptions.ResponseDrainTimeout"/>. An unresolved
+    /// MULTI transaction terminates the connection so later callers cannot join it.
     /// </summary>
     public async Task<IReadOnlyList<RespValue>> ExecutePipelineWithDeadlineAsync(
         IEnumerable<ValkeyCommand> commands,
@@ -222,29 +228,65 @@ public sealed partial class ValkeyClient : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(commands);
         ThrowIfDisposed();
         cancellationToken.ThrowIfCancellationRequested();
-        var commandList = commands.ToArray();
-        if (commandList.Length == 0)
-            return Array.Empty<RespValue>();
-        if (commandList.Any(static command => command is null))
-            throw new ArgumentException("A pipeline cannot contain a null command.", nameof(commands));
-        if (commandList.Length > _options.MaxPendingRequests)
-            throw new ArgumentException(
-                $"A pipeline cannot exceed the configured {_options.MaxPendingRequests} pending requests.",
-                nameof(commands)
-            );
-        for (var i = 0; i < commandList.Length; i++)
+        var startedAt = Stopwatch.GetTimestamp();
+        var limit = _options.MaxPendingRequests;
+        var commandList = new List<ValkeyCommand>(
+            commands.TryGetNonEnumeratedCount(out var count) ? Math.Min(count, limit) : 0
+        );
+        foreach (var command in commands)
         {
-            if (asking && i == 0)
+            cancellationToken.ThrowIfCancellationRequested();
+            RemainingAdmissionTime(timeout, startedAt);
+            if (command is null)
             {
-                continue; // Only SendAskingCommandAsync supplies this connection-owned prefix.
+                throw new ArgumentException("A pipeline cannot contain a null command.", nameof(commands));
             }
-            EnsureSupported(commandList[i]);
+            if (commandList.Count == limit)
+            {
+                throw new ArgumentException(
+                    $"A pipeline cannot exceed the configured {limit} pending requests.",
+                    nameof(commands)
+                );
+            }
+            commandList.Add(command);
         }
 
-        var payloads = new byte[commandList.Length][];
-        for (var i = 0; i < commandList.Length; i++)
+        cancellationToken.ThrowIfCancellationRequested();
+        RemainingAdmissionTime(timeout, startedAt);
+        if (commandList.Count == 0)
+        {
+            return Array.Empty<RespValue>();
+        }
+        var transaction =
+            !asking
+            && commandList.Count >= 2
+            && commandList[0].Name == "MULTI"
+            && commandList[0].Arguments.Count == 0
+            && commandList[^1].Name is "EXEC" or "DISCARD"
+            && commandList[^1].Arguments.Count == 0;
+        var payloads = new byte[commandList.Count][];
+        for (var i = 0; i < commandList.Count; i++)
+        {
+            // Only the router can supply ASKING. Only a complete transaction owns both boundaries.
+            if (!(asking && i == 0) && !(transaction && (i == 0 || i == commandList.Count - 1)))
+            {
+                EnsureSupported(commandList[i]);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            RemainingAdmissionTime(timeout, startedAt);
             payloads[i] = RespWriter.Encode(commandList[i]);
-        return await SendMultiplexedAsync(payloads, timeout, cancellationToken).ConfigureAwait(false);
+        }
+
+        return transaction
+            ? await SendTransactionAsync(
+                    payloads,
+                    commandList[^1].Name == "DISCARD",
+                    timeout,
+                    startedAt,
+                    cancellationToken
+                )
+                .ConfigureAwait(false)
+            : await SendMultiplexedAsync(payloads, timeout, startedAt, cancellationToken).ConfigureAwait(false);
     }
 
     internal async Task<RespValue> SendAskingCommandAsync(
@@ -496,6 +538,8 @@ public sealed partial class ValkeyClient : IAsyncDisposable
             "AUTH" or "SELECT" => "authentication and database selection belong to ConnectAsync",
             "READONLY" or "READWRITE" => "routing mode is fixed on shared primary connections",
             "ASKING" => "the cluster router owns ASKING and pairs it with its redirected command",
+            "MULTI" or "EXEC" or "DISCARD" => "transactions require one complete standalone MULTI pipeline",
+            "WATCH" or "UNWATCH" => "optimistic locking requires exclusive session ownership",
             "RESET" => "it discards the protocol, database, and authentication state established by ConnectAsync",
             "MONITOR" => "it turns the connection into an unsolicited stream of server events",
             "CLIENT REPLY" => "OFF and SKIP suppress replies, leaving the reader waiting for a frame "
@@ -549,11 +593,13 @@ public sealed partial class ValkeyClient : IAsyncDisposable
     private async Task<RespValue> SendMultiplexedAsync(
         byte[] payload,
         TimeSpan? timeout,
+        long startedAt,
         CancellationToken cancellationToken
     )
     {
-        var startedAt = Stopwatch.GetTimestamp();
-        using var timeoutCancellation = timeout is { } duration ? new CancellationTokenSource(duration) : null;
+        using var timeoutCancellation = RemainingAdmissionTime(timeout, startedAt) is { } duration
+            ? new CancellationTokenSource(duration)
+            : null;
         using var admissionCancellation = timeoutCancellation is null
             ? null
             : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCancellation.Token);
@@ -574,6 +620,7 @@ public sealed partial class ValkeyClient : IAsyncDisposable
             {
                 ThrowIfDisposed();
                 cancellationToken.ThrowIfCancellationRequested();
+                RemainingAdmissionTime(timeout, startedAt);
                 timeoutCancellation?.Token.ThrowIfCancellationRequested();
                 _pendingResponses.Enqueue(pending);
                 enqueued = true;
@@ -639,11 +686,14 @@ public sealed partial class ValkeyClient : IAsyncDisposable
     private async Task<IReadOnlyList<RespValue>> SendMultiplexedAsync(
         byte[][] payloads,
         TimeSpan? timeout,
-        CancellationToken cancellationToken
+        long startedAt,
+        CancellationToken cancellationToken,
+        bool ownsWriteGate = false
     )
     {
-        var startedAt = Stopwatch.GetTimestamp();
-        using var timeoutCancellation = timeout is { } duration ? new CancellationTokenSource(duration) : null;
+        using var timeoutCancellation = RemainingAdmissionTime(timeout, startedAt) is { } duration
+            ? new CancellationTokenSource(duration)
+            : null;
         using var admissionCancellation = timeoutCancellation is null
             ? null
             : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCancellation.Token);
@@ -661,14 +711,20 @@ public sealed partial class ValkeyClient : IAsyncDisposable
         var writeGateAcquired = false;
         try
         {
-            await _writeGate.WaitAsync(admissionToken).ConfigureAwait(false);
-            writeGateAcquired = true;
+            if (!ownsWriteGate)
+            {
+                await _writeGate.WaitAsync(admissionToken).ConfigureAwait(false);
+                writeGateAcquired = true;
+            }
             for (; capacityAcquired < pending.Length; capacityAcquired++)
+            {
                 await _pendingCapacity.WaitAsync(admissionToken).ConfigureAwait(false);
+            }
             lock (_admissionLock)
             {
                 ThrowIfDisposed();
                 cancellationToken.ThrowIfCancellationRequested();
+                RemainingAdmissionTime(timeout, startedAt);
                 timeoutCancellation?.Token.ThrowIfCancellationRequested();
                 foreach (var response in pending)
                 {
@@ -830,6 +886,18 @@ public sealed partial class ValkeyClient : IAsyncDisposable
                 )
             );
         }
+    }
+
+    private static TimeSpan? RemainingAdmissionTime(TimeSpan? timeout, long startedAt)
+    {
+        if (timeout is not { } budget)
+        {
+            return null;
+        }
+        var remaining = budget - Stopwatch.GetElapsedTime(startedAt);
+        return remaining > TimeSpan.Zero
+            ? remaining
+            : throw new ValkeyCommandTimeoutException(budget, ValkeyCommandDeliveryStatus.NotSent);
     }
 
     internal static TimeSpan ValidateOperationTimeout(TimeSpan timeout)

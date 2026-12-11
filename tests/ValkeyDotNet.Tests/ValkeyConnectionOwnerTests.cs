@@ -10,6 +10,34 @@ public sealed class ValkeyConnectionOwnerTests
     private static CancellationToken TestToken => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task PipelinePreparationConsumesTheOwnerDeadlineWithoutSendingTheBatch()
+    {
+        await using var server = FakeValkeyServer.Start(async session =>
+        {
+            await session.ExpectHandshakeAsync();
+            Assert.Equal(["PING"], await session.ReadCommandAsync());
+            await session.SendAsync("+PONG\r\n");
+        });
+        await using var owner = new ValkeyConnectionOwner(new() { Connection = server.ClientOptions() });
+        await owner.ConnectAsync(TestToken);
+        var timeout = TimeSpan.FromMilliseconds(50);
+        var failure = await Assert.ThrowsAsync<ValkeyCommandTimeoutException>(() =>
+            owner.ExecutePipelineWithDeadlineAsync(SlowCommands(), timeout, TestToken)
+        );
+        Assert.Equal(timeout, failure.Timeout);
+        Assert.Equal(ValkeyCommandDeliveryStatus.NotSent, failure.DeliveryStatus);
+        Assert.Equal("PONG", (await owner.ExecuteAsync(new("PING"), TestToken)).AsString());
+        await server.Session;
+
+        static IEnumerable<ValkeyCommand> SlowCommands()
+        {
+            yield return new("INCR", "x");
+            // MoveNext returning false can also consume the remaining deadline.
+            Thread.Sleep(100);
+        }
+    }
+
+    [Fact]
     public async Task NonListeningEndpointIsNotSentAndTheSameOwnerRecoversWhenItStarts()
     {
         // Bind without listening: reserve an exact local target that cannot accept a connection.

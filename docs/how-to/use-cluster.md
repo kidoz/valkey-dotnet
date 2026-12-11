@@ -69,6 +69,34 @@ foreach (var reply in replies)
     reply.ThrowIfError();
 ```
 
+## Authorize cluster destinations
+
+Configure `EndpointAuthorizer` when a password-bearing seed advertises
+other hosts or ports. List every trusted primary, including permissible failover and migration
+targets. Use exact host and port pairs after any mapping. Keep the list immutable while in use.
+
+```csharp
+var options = new ValkeyClusterOptions
+{
+    SeedNodes =
+    [
+        new ValkeyClientOptions
+        {
+            Host = "valkey-a.example.com",
+            UseTls = true,
+            Username = "app",
+            Password = Environment.GetEnvironmentVariable("VALKEY_PASSWORD"),
+        },
+    ],
+    EndpointAuthorizer = endpoint => endpoint.Port == 6379
+        && endpoint.Host is "VALKEY-A.EXAMPLE.COM" or "VALKEY-B.EXAMPLE.COM" or "VALKEY-C.EXAMPLE.COM",
+};
+```
+
+The client normalizes host names to uppercase. Explicit seeds are trusted independently.
+Keep platform certificate validation enabled and use trusted DNS. The allowlist checks the
+destination name and port before connection. TLS verifies the identity of the peer.
+
 ## Translate announced endpoints
 
 Clusters behind containers, private networks, port forwarding, or TLS gateways may announce an

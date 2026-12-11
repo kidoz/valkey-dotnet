@@ -418,6 +418,11 @@ public sealed class ValkeyClientTests
     [InlineData("READONLY")]
     [InlineData("READWRITE")]
     [InlineData("ASKING")]
+    [InlineData("MULTI")]
+    [InlineData("WATCH")]
+    [InlineData("UNWATCH")]
+    [InlineData("EXEC")]
+    [InlineData("DISCARD")]
     public async Task ExecuteAsyncRejectsConnectionStateCommandsBeforeWriting(string name)
     {
         await using var server = FakeValkeyServer.Start(async session =>
@@ -477,6 +482,11 @@ public sealed class ValkeyClientTests
     [InlineData("READONLY")]
     [InlineData("READWRITE")]
     [InlineData("ASKING")]
+    [InlineData("MULTI")]
+    [InlineData("WATCH")]
+    [InlineData("UNWATCH")]
+    [InlineData("EXEC")]
+    [InlineData("DISCARD")]
     public async Task ExecutePipelineAsyncRejectsConnectionStateCommandsBeforeWriting(string name)
     {
         await using var server = FakeValkeyServer.Start(async session =>
@@ -525,6 +535,36 @@ public sealed class ValkeyClientTests
         Assert.Equal("OK", replies[0].AsString());
         Assert.Equal(RespType.SimpleError, replies[1].Type);
         Assert.Throws<ValkeyServerException>(replies[1].ThrowIfError);
+    }
+
+    [Fact]
+    public async Task PipelineEnumerationStopsAtTheFirstExcessCommand()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var server = FakeValkeyServer.Start(async session =>
+        {
+            await session.ExpectHandshakeAsync();
+            Assert.Equal(["PING"], await session.ReadCommandAsync());
+            await session.SendAsync("+PONG\r\n");
+        });
+        await using var client = await ValkeyClient.ConnectAsync(
+            new()
+            {
+                Host = "127.0.0.1",
+                Port = server.Port,
+                MaxPendingRequests = 1,
+            },
+            token
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() => client.ExecutePipelineAsync(Commands(), token));
+        Assert.Equal("PONG", await client.PingAsync(token));
+
+        static IEnumerable<ValkeyCommand> Commands()
+        {
+            yield return new("INCR", "x");
+            yield return new("INCR", "x");
+            throw new InvalidOperationException("The oversized pipeline was still being enumerated.");
+        }
     }
 
     [Fact]

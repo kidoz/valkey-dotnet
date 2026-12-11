@@ -342,10 +342,47 @@ public sealed partial class ValkeyClusterSubscriberTests
     }
 
     [Fact]
+    public async Task UnauthorizedAskClosesTheAttemptWithoutConnectingToTheDestination()
+    {
+        await using var target = FakeValkeyServer.Start(session => session.ExpectHandshakeAsync());
+        await using var origin = FakeValkeyServer.Start(async session =>
+        {
+            await session.ExpectHandshakeAsync();
+            Assert.Equal(["SSUBSCRIBE", "x"], await session.ReadCommandAsync());
+            await session.SendAsync($"-ASK 16287 127.0.0.1:{target.Port}\r\n");
+            await session.ReadCommandAsync();
+        });
+        await using var seed = FakeValkeyServer.Start(async session =>
+        {
+            await session.ExpectHandshakeAsync();
+            await session.ReadCommandAsync();
+            await session.SendAsync(Topology(origin.Port));
+            await session.ReadCommandAsync();
+        });
+        await using var subscriber = await ValkeyClusterSubscriber.ConnectAsync(
+            new()
+            {
+                Cluster = new()
+                {
+                    SeedNodes = [seed.ClientOptions()],
+                    EndpointAuthorizer = endpoint => endpoint.Host == "127.0.0.1" && endpoint.Port == origin.Port,
+                },
+            },
+            TestToken
+        );
+        var failure = await Assert.ThrowsAsync<ValkeyClusterException>(() => subscriber.SubscribeAsync("x", TestToken));
+        Assert.Contains("endpoint policy", failure.Message, StringComparison.Ordinal);
+        Assert.Equal(0, subscriber.SubscriptionCount);
+        await origin.Session.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
+        Assert.Empty(target.ReceivedCommands);
+    }
+
+    [Fact]
     public async Task AskPreservesTlsAclAndClientName()
     {
         using var certificate = FakeValkeyServer.CreateSelfSignedCertificate();
-        string[] expectedHello = ["HELLO", "3", "AUTH", "test-user", "test-password", "SETNAME", "ask-tls"];
+        var password = Guid.NewGuid().ToString();
+        string[] expectedHello = ["HELLO", "3", "AUTH", "test-user", password, "SETNAME", "ask-tls"];
         await using var importing = FakeValkeyServer.Start(
             async session =>
             {
@@ -383,6 +420,9 @@ public sealed partial class ValkeyClusterSubscriberTests
             {
                 Cluster = new ValkeyClusterOptions
                 {
+                    EndpointAuthorizer = endpoint =>
+                        endpoint.Host == "127.0.0.1"
+                        && (endpoint.Port == origin.Port || endpoint.Port == importing.Port),
                     SeedNodes =
                     [
                         new ValkeyClientOptions
@@ -391,7 +431,7 @@ public sealed partial class ValkeyClusterSubscriberTests
                             Port = seed.Port,
                             UseTls = true,
                             Username = "test-user",
-                            Password = "test-password",
+                            Password = password,
                             ClientName = "ask-tls",
                             CertificateValidationCallback = (_, presented, _, _) =>
                                 presented?.GetCertHashString() == certificate.Thumbprint,

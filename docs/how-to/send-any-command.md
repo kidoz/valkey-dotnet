@@ -53,6 +53,11 @@ byte[] roundTripped = stored.AsBytes().ToArray();
 
 ## Run a transaction
 
+Use one complete pipeline on a standalone connection. The client waits for `MULTI`
+approval before sending the rest of the batch. It rejects separate transaction commands,
+`WATCH`, `UNWATCH` and all cluster transaction controls. Use a single-slot Lua script for
+atomic operations on a cluster.
+
 ```csharp
 var replies = await valkey.ExecutePipelineAsync(
     [
@@ -67,6 +72,10 @@ foreach (var reply in replies)
     reply.ThrowIfError();
 
 var results = replies[^1].AsArray(); // EXEC returns the queued command results
+foreach (var result in results)
+{
+    result.ThrowIfError();
+}
 ```
 
 The queued commands each reply `QUEUED`; `EXEC` returns an array with their real results.

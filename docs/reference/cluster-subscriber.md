@@ -65,8 +65,10 @@ ownership; later subscriptions still begin at the known primary. This follows th
 ASK redirect text is limited to 1,024 ASCII bytes in addition to the normal RESP limits. Invalid
 slots, ports, host syntax, control bytes, and extra fields fail with sanitized cluster errors.
 DNS names, IPv4, bracketed/unbracketed IPv6, and empty-host redirects are supported; an empty host
-uses the source connection's host. `EndpointMapper` applies before connecting. The mapper and
-server-announced addresses must remain within the cluster's trusted network boundary: redirected
+uses the source connection's host. `EndpointMapper` applies before connecting. The cluster applies
+the [cluster endpoint authorization policy](valkey-cluster-client.md#options) to mapped
+destinations during discovery, ASK and recovery. The mapper and server-announced addresses must
+remain within the cluster's trusted network boundary: redirected
 connections reuse seed TLS, certificate validation, ACL, protocol, client-name, and parser settings.
 Raw redirect text is not included in public exception messages or inner exceptions.
 

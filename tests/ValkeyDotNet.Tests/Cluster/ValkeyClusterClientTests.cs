@@ -3,7 +3,7 @@ using ValkeyDotNet.Tests.TestInfrastructure;
 
 namespace ValkeyDotNet.Tests.Cluster;
 
-public sealed class ValkeyClusterClientTests
+public sealed partial class ValkeyClusterClientTests
 {
     [Fact]
     public void GetHashSlotUsesCrc16XmodemAndHashTags()
@@ -343,6 +343,7 @@ public sealed class ValkeyClusterClientTests
         {
             await session.ExpectHandshakeAsync();
             await SendFallbackTopologyAsync(session, Topology(primary.Port));
+            await session.ReadCommandAsync(); // Keep the seed alive so it still consumes capacity.
         });
         var options = Options(seed.Port);
         options = new ValkeyClusterOptions { SeedNodes = options.SeedNodes, MaxNodeConnections = 1 };
@@ -1121,6 +1122,11 @@ public sealed class ValkeyClusterClientTests
     [InlineData("READONLY")]
     [InlineData("READWRITE")]
     [InlineData("ASKING")]
+    [InlineData("MULTI")]
+    [InlineData("WATCH")]
+    [InlineData("UNWATCH")]
+    [InlineData("EXEC")]
+    [InlineData("DISCARD")]
     public async Task ClusterRejectsSessionChangesBeforeAnyPipelineGroupIsWritten(string name)
     {
         FakeValkeyServer? seedServer = null;

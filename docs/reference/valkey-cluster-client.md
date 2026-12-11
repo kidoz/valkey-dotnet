@@ -20,6 +20,10 @@ complete `CLUSTER SHARDS` response supplies the initial 16,384-slot primary map.
 rejects `CLUSTER SHARDS`, discovery falls back to `CLUSTER SLOTS`. The connected seed is retained;
 connections to other primaries are opened lazily and reused.
 
+SHARDS ignores shards with an empty slot list. The remaining ranges must cover every slot.
+A null or empty preferred endpoint uses the discovery host with the advertised port. A missing
+endpoint field permits fallback to hostname or IP. An explicit `?` rejects discovery.
+
 SHARDS discovery skips primaries marked `fail` or `loading`, so a failed former master is not
 selected ahead of its promoted online replacement. Missing health is accepted for compatibility;
 unknown health is rejected. Initial discovery and explicit refresh reject a map with no available
@@ -35,7 +39,7 @@ Idempotent. Closes every node connection opened by the cluster client.
 
 ## Options
 
-`ValkeyClusterOptions` has five members:
+`ValkeyClusterOptions` controls discovery, connection limits and routing.
 
 | Member | Default | Meaning |
 |---|---|---|
@@ -44,13 +48,28 @@ Idempotent. Closes every node connection opened by the cluster client.
 | `MaxNodeConnections` | `256` | Maximum retained and in-flight reserved node connections, bounding file-descriptor and memory growth as endpoints change. Valid range: 1–16,384. |
 | `ConnectionsPerNode` | `1` | Multiplexed connections opened per active node. Values above one reduce response head-of-line blocking between independent workloads. Valid range: 1–16 and no greater than `MaxNodeConnections`. |
 | `EndpointMapper` | `null` | Optional translation from an announced host and port to a reachable or TLS-valid endpoint. The returned endpoint is validated before use. |
+| `EndpointAuthorizer` | `null` | Approves a normalized destination after mapping. With a password, the default restricts announcements to the successful seed. |
+
+`EndpointAuthorizer` is an optional `Func<ValkeyClusterEndpoint, bool>`.
+It runs after mapping and validation for each proposed route, including SHARDS, SLOTS, MOVED,
+ASK and sharded subscription recovery. The callback receives the normalized host (uppercase,
+without IPv6 brackets or a trailing dot) and port. Returning false rejects the route with
+`ValkeyClusterException` before publication or connection. Explicit seed connections use their
+own configured trust settings. The callback can run concurrently and applies when routes are
+created. Changes to the callback's backing data do not revoke existing routes or connections.
+
+With no callback, a seed configured with a password authorizes only its own normalized host
+and port. A passwordless seed retains automatic discovery. A mapper alone does not authorize
+a destination. See [Configure trusted destinations](../how-to/use-cluster.md#authorize-cluster-destinations).
 
 At least one seed is required. Every seed is validated before networking begins. Lazy node connections
 reserve capacity before connecting outside the shared pool lock. Calls to the same node share its
 pending acquisition; another node's connect does not block existing routes or topology refresh.
 Each caller's cancellation or deadline ends only its own acquisition wait. Shared connects use the
 cluster lifetime token and the configured `ConnectTimeout`, and can complete even if every waiter
-has left. Failed attempts release their reservations and sockets. Disposal cancels and joins pending connects.
+has left. Failed attempts release their reservations and sockets.
+At capacity, the client reclaims closed connections across all pools, including retired endpoints.
+Disposal cancels and joins pending connects.
 
 ## Routing
 
@@ -80,6 +99,8 @@ Both pipelined replies are consumed. The redirected command's successful reply i
 recovery follows that result. The socket remains in the pool and pending callers keep their reply
 slots. Missing replies retain the transport/deadline ambiguity rules.
 Session-changing commands are rejected as on [`ValkeyClient`](valkey-client.md).
+Cluster calls also reject all `MULTI`, `EXEC`, `DISCARD`, `WATCH` and `UNWATCH` commands
+before dispatch, including complete transaction pipelines.
 
 Redirect endpoints with an empty host reuse the current host, and IPv6 endpoints are split at the
 last colon. A redirect reporting a slot different from the routing key is rejected. Malformed

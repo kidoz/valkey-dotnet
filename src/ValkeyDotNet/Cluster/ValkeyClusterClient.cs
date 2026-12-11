@@ -44,13 +44,24 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(host);
             if (host.Length > MaxEndpointCharacters)
+            {
                 throw new ArgumentException("A cluster endpoint host is too long.", nameof(host));
+            }
             if (port is < 1 or > 65535)
+            {
                 throw new ArgumentOutOfRangeException(nameof(port));
+            }
             host = host.Trim();
             if (host.Length > 1 && host[0] == '[' && host[^1] == ']')
+            {
                 host = host[1..^1];
-            return new(host.TrimEnd('.').ToUpperInvariant(), port);
+            }
+            host = host.TrimEnd('.');
+            if (string.IsNullOrWhiteSpace(host) || host == "?" || host.Any(char.IsControl))
+            {
+                throw new ValkeyClusterException("The cluster endpoint host is invalid.");
+            }
+            return new(host.ToUpperInvariant(), port);
         }
 
         public override string ToString() =>
@@ -62,6 +73,7 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
     private readonly record struct PipelineItem(int Index, int Slot, ClusterEndpoint Endpoint, ValkeyCommand Command);
 
     private readonly ValkeyClusterOptions _options;
+    private readonly EndpointPolicy _endpoints;
     private readonly ValkeyClientOptions _nodeTemplate;
     private readonly ClusterEndpoint _seedEndpoint;
     private readonly Dictionary<ClusterEndpoint, NodePool> _pools = [];
@@ -74,17 +86,18 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
     private ValkeyClusterClient(
         ValkeyClusterOptions options,
         ValkeyClientOptions nodeTemplate,
-        ClusterEndpoint seedEndpoint,
+        EndpointPolicy endpoints,
         ValkeyClient seedClient,
         ClusterEndpoint?[] slots
     )
     {
         _options = options;
         _nodeTemplate = nodeTemplate;
-        _seedEndpoint = seedEndpoint;
+        _endpoints = endpoints;
+        _seedEndpoint = endpoints.Seed;
         var seedPool = new NodePool();
         seedPool.Clients.Add(seedClient);
-        _pools.Add(seedEndpoint, seedPool);
+        _pools.Add(_seedEndpoint, seedPool);
         _connectionCount = 1;
         _slots = slots;
     }
@@ -105,16 +118,12 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
             try
             {
                 client = await ValkeyClient.ConnectAsync(seed, cancellationToken).ConfigureAwait(false);
-                var endpoint = ClusterEndpoint.Create(seed.Host, seed.Port);
-                var slots = await ReadTopologyAsync(client, endpoint, options, seed.UseTls, cancellationToken)
+                var endpoints = new EndpointPolicy(options, seed);
+                var slots = await ReadTopologyAsync(client, endpoints.Seed, endpoints, seed.UseTls, cancellationToken)
                     .ConfigureAwait(false);
-                return new ValkeyClusterClient(options, seed, endpoint, client, slots);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                if (client is not null)
-                    await client.DisposeAsync().ConfigureAwait(false);
-                throw;
+                var cluster = new ValkeyClusterClient(options, seed, endpoints, client, slots);
+                client = null; // Only a fully constructed cluster takes ownership of the seed.
+                return cluster;
             }
             catch (Exception exception)
                 when (exception
@@ -126,8 +135,13 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
                 )
             {
                 lastFailure = exception;
+            }
+            finally
+            {
                 if (client is not null)
+                {
                     await client.DisposeAsync().ConfigureAwait(false);
+                }
             }
         }
 
@@ -188,58 +202,55 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
             Volatile.Read(ref _slots)[slot]
             ?? throw new ValkeyClusterException($"No primary node is known for cluster slot {slot}.");
         var asking = false;
-        var attempted = false;
 
         for (var redirects = 0; ; redirects++)
         {
+            var priorDelivery =
+                redirects == 0 ? ValkeyCommandDeliveryStatus.NotSent : ValkeyCommandDeliveryStatus.MayHaveBeenSent;
             var client = await GetClientWithinDeadlineAsync(
                     endpoint,
                     timeout,
                     startedAt,
-                    attempted ? ValkeyCommandDeliveryStatus.MayHaveBeenSent : ValkeyCommandDeliveryStatus.NotSent,
+                    priorDelivery,
                     cancellationToken
                 )
                 .ConfigureAwait(false);
             try
             {
                 RespValue response;
-                attempted = true;
+                var remaining = timeout is { } budget
+                    ? GetRemainingTimeout(budget, startedAt, priorDelivery)
+                    : (TimeSpan?)null;
                 if (script is not null)
                 {
                     response = await client
-                        .ExecuteScriptCoreAsync(
-                            script,
-                            command,
-                            asking,
-                            timeout is { } scriptTimeout ? GetRemainingTimeout(scriptTimeout, startedAt) : null,
-                            cancellationToken
-                        )
+                        .ExecuteScriptCoreAsync(script, command, asking, remaining, cancellationToken)
                         .ConfigureAwait(false);
                 }
                 else if (asking)
                 {
                     response = await client
-                        .SendAskingCommandAsync(
-                            command,
-                            timeout is { } operationTimeout ? GetRemainingTimeout(operationTimeout, startedAt) : null,
-                            cancellationToken
-                        )
+                        .SendAskingCommandAsync(command, remaining, cancellationToken)
                         .ConfigureAwait(false);
                     response.ThrowIfError();
                 }
                 else
                 {
-                    response = timeout is { } operationTimeout
+                    response = remaining is { } operationTimeout
                         ? await client
-                            .ExecuteWithDeadlineAsync(
-                                command,
-                                GetRemainingTimeout(operationTimeout, startedAt),
-                                cancellationToken
-                            )
+                            .ExecuteWithDeadlineAsync(command, operationTimeout, cancellationToken)
                             .ConfigureAwait(false)
                         : await client.ExecuteAsync(command, cancellationToken).ConfigureAwait(false);
                 }
                 return response;
+            }
+            catch (ValkeyCommandTimeoutException failure) when (timeout is { } duration)
+            {
+                // A redirected attempt can expire locally before admission. The original was sent.
+                throw new ValkeyCommandTimeoutException(
+                    duration,
+                    redirects == 0 ? failure.DeliveryStatus : priorDelivery
+                );
             }
             catch (ValkeyServerException exception) when (exception.ErrorCode is "MOVED" or "ASK")
             {
@@ -249,7 +260,7 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
                         exception
                     );
 
-                var redirect = ParseRedirect(exception, endpoint, _options);
+                var redirect = ParseRedirect(exception, endpoint, _endpoints);
                 ValidateRedirectSlot(redirect, slot, exception);
                 endpoint = redirect.Endpoint;
                 asking = redirect.Asking;
@@ -303,21 +314,22 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(commands);
         ThrowIfDisposed();
         var startedAt = Stopwatch.GetTimestamp();
-        var commandList = commands.ToArray();
-        if (commandList.Length == 0)
-            return Array.Empty<RespValue>();
-        if (commandList.Any(static command => command is null))
-            throw new ArgumentException("A cluster pipeline cannot contain a null command.", nameof(commands));
-
-        foreach (var command in commandList)
-        {
-            ValkeyClient.EnsureCommandSupported(command.Command);
-        }
         var slotMap = Volatile.Read(ref _slots);
         var groups = new Dictionary<ClusterEndpoint, List<PipelineItem>>();
-        for (var index = 0; index < commandList.Length; index++)
+        var count = 0;
+        cancellationToken.ThrowIfCancellationRequested();
+        foreach (var clusterCommand in commands)
         {
-            var clusterCommand = commandList[index];
+            cancellationToken.ThrowIfCancellationRequested();
+            if (timeout is { } budget)
+            {
+                GetRemainingTimeout(budget, startedAt, ValkeyCommandDeliveryStatus.NotSent);
+            }
+            if (clusterCommand is null)
+            {
+                throw new ArgumentException("A cluster pipeline cannot contain a null command.", nameof(commands));
+            }
+            ValkeyClient.EnsureCommandSupported(clusterCommand.Command);
             var slot = ClusterHashSlot.Calculate(clusterCommand.RoutingKey.Bytes.Span);
             var endpoint =
                 slotMap[slot] ?? throw new ValkeyClusterException($"No primary node is known for cluster slot {slot}.");
@@ -333,10 +345,19 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
                     nameof(commands)
                 );
             }
-            group.Add(new PipelineItem(index, slot, endpoint, clusterCommand.Command));
+            group.Add(new PipelineItem(count++, slot, endpoint, clusterCommand.Command));
         }
 
-        var responses = new RespValue[commandList.Length];
+        cancellationToken.ThrowIfCancellationRequested();
+        if (timeout is { } preparationBudget)
+        {
+            GetRemainingTimeout(preparationBudget, startedAt, ValkeyCommandDeliveryStatus.NotSent);
+        }
+        if (count == 0)
+        {
+            return Array.Empty<RespValue>();
+        }
+        var responses = new RespValue[count];
         var tasks = groups
             .Values.Select(group => ExecutePipelineGroupAsync(group, responses, timeout, startedAt, cancellationToken))
             .ToArray();
@@ -369,7 +390,7 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
             var slots = await ReadTopologyAsync(
                     client,
                     _seedEndpoint,
-                    _options,
+                    _endpoints,
                     _nodeTemplate.UseTls,
                     cancellationToken
                 )
@@ -597,6 +618,10 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
                     }
                     if (missing > _options.MaxNodeConnections - _connectionCount)
                     {
+                        ReclaimDisposedConnections(pool);
+                    }
+                    if (missing > _options.MaxNodeConnections - _connectionCount)
+                    {
                         if (pool.Clients.Count == 0)
                         {
                             _pools.Remove(endpoint);
@@ -620,6 +645,23 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
                 _ = PopulatePoolAsync(endpoint, pool, missing, connecting);
             }
             await connecting.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    // Called under _clientGate only under capacity pressure. A retired endpoint may never be routed again.
+    private void ReclaimDisposedConnections(NodePool requested)
+    {
+        foreach (var (endpoint, pool) in _pools)
+        {
+            if (ReferenceEquals(pool, requested))
+            {
+                continue;
+            }
+            _connectionCount -= pool.RemoveDisposed();
+            if (pool.Clients.Count == 0 && pool.Connecting is null)
+            {
+                _pools.Remove(endpoint);
+            }
         }
     }
 
@@ -820,7 +862,7 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
                     exception
                 );
 
-            var redirect = ParseRedirect(exception, endpoint, _options);
+            var redirect = ParseRedirect(exception, endpoint, _endpoints);
             ValidateRedirectSlot(redirect, item.Slot, exception);
             endpoint = redirect.Endpoint;
             if (!redirect.Asking)
@@ -918,7 +960,7 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
     private static async Task<ClusterEndpoint?[]> ReadTopologyAsync(
         ValkeyClient client,
         ClusterEndpoint source,
-        ValkeyClusterOptions options,
+        EndpointPolicy endpoints,
         bool useTls,
         CancellationToken cancellationToken,
         bool subscriptionRecovery = false
@@ -951,16 +993,16 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
                 );
             }
 
-            return ParseSlotsTopology(response, source, options);
+            return ParseSlotsTopology(response, source, endpoints);
         }
 
-        return ParseShardsTopology(response, source, options, useTls, subscriptionRecovery);
+        return ParseShardsTopology(response, source, endpoints, useTls, subscriptionRecovery);
     }
 
     private static ClusterEndpoint?[] ParseShardsTopology(
         RespValue response,
         ClusterEndpoint source,
-        ValkeyClusterOptions options,
+        EndpointPolicy endpoints,
         bool useTls,
         bool subscriptionRecovery
     )
@@ -972,7 +1014,12 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
             {
                 var shard = ReadMapLike(shardValue, "CLUSTER SHARDS shard");
                 var ranges = RequireField(shard, "slots", "CLUSTER SHARDS shard").AsArray();
-                if (ranges.Count == 0 || ranges.Count % 2 != 0)
+                if (ranges.Count == 0)
+                {
+                    // A shard may own no slots during expansion or resharding.
+                    continue;
+                }
+                if (ranges.Count % 2 != 0)
                 {
                     throw new ValkeyClusterException("CLUSTER SHARDS returned an invalid slot-range list.");
                 }
@@ -1004,12 +1051,21 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
                         continue;
                     }
 
-                    var host = FirstUsableEndpoint(
-                        ReadOptionalString(FindField(node, "endpoint")),
-                        ReadOptionalString(FindField(node, "hostname")),
-                        ReadOptionalString(FindField(node, "ip"))
-                    );
-                    host ??= source.Host;
+                    var preferred = FindField(node, "endpoint");
+                    var host = preferred is null
+                        ? FirstUsableEndpoint(
+                            ReadOptionalString(FindField(node, "hostname")),
+                            ReadOptionalString(FindField(node, "ip"))
+                        )
+                        : ReadOptionalString(preferred);
+                    if (string.IsNullOrEmpty(host))
+                    {
+                        host = source.Host;
+                    }
+                    if (host == "?" || string.IsNullOrWhiteSpace(host))
+                    {
+                        throw new ValkeyClusterException("CLUSTER SHARDS returned an unknown primary endpoint.");
+                    }
                     var portField = useTls
                         ? FindField(node, "tls-port") ?? FindField(node, "port")
                         : FindField(node, "port");
@@ -1022,7 +1078,7 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
                     {
                         throw new ValkeyClusterException($"CLUSTER SHARDS returned the invalid primary port {port}.");
                     }
-                    primary = CreateAnnouncedEndpoint(options, host, (int)port);
+                    primary = endpoints.Resolve(host, (int)port);
                     break;
                 }
 
@@ -1056,7 +1112,7 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
     private static ClusterEndpoint?[] ParseSlotsTopology(
         RespValue response,
         ClusterEndpoint source,
-        ValkeyClusterOptions options
+        EndpointPolicy endpoints
     )
     {
         try
@@ -1068,7 +1124,7 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
                 if (range.Count < 3)
                     throw new ValkeyClusterException("CLUSTER SLOTS returned a range with no primary node.");
 
-                var endpoint = ReadSlotsEndpoint(range[2], source, options);
+                var endpoint = ReadSlotsEndpoint(range[2], source, endpoints);
                 AssignRange(slots, ReadSlot(range[0]), ReadSlot(range[1]), endpoint, "SLOTS");
             }
 
@@ -1089,17 +1145,13 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
             : throw new ValkeyClusterException($"Cluster discovery returned the invalid slot number {slot}.");
     }
 
-    private static ClusterEndpoint ReadSlotsEndpoint(
-        RespValue value,
-        ClusterEndpoint source,
-        ValkeyClusterOptions options
-    )
+    private static ClusterEndpoint ReadSlotsEndpoint(RespValue value, ClusterEndpoint source, EndpointPolicy endpoints)
     {
         var parts = value.AsArray();
         if (parts.Count < 2)
             throw new ValkeyClusterException("CLUSTER SLOTS returned incomplete primary networking information.");
 
-        var host = parts[0].IsNull ? null : parts[0].AsString();
+        var host = ReadOptionalString(parts[0]);
         host = string.IsNullOrEmpty(host) ? source.Host : host;
         if (string.IsNullOrWhiteSpace(host) || host == "?")
             throw new ValkeyClusterException("CLUSTER SLOTS returned an unknown primary endpoint.");
@@ -1107,13 +1159,13 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
         var port = parts[1].AsInt64();
         if (port is < 1 or > 65535)
             throw new ValkeyClusterException($"CLUSTER SLOTS returned the invalid primary port {port}.");
-        return CreateAnnouncedEndpoint(options, host, (int)port);
+        return endpoints.Resolve(host, (int)port);
     }
 
     private static ClusterRedirect ParseRedirect(
         ValkeyServerException exception,
         ClusterEndpoint source,
-        ValkeyClusterOptions options
+        EndpointPolicy endpoints
     )
     {
         if (exception.Message.Length > MaxEndpointCharacters)
@@ -1148,7 +1200,7 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
         return new ClusterRedirect(
             string.Equals(exception.ErrorCode, "ASK", StringComparison.Ordinal),
             slot,
-            CreateAnnouncedEndpoint(options, host, port)
+            endpoints.Resolve(host, port)
         );
     }
 
@@ -1163,17 +1215,6 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
                 $"The server redirected slot {redirect.Slot}, but the routing key hashes to slot {expectedSlot}.",
                 exception
             );
-    }
-
-    private static ClusterEndpoint CreateAnnouncedEndpoint(ValkeyClusterOptions options, string host, int port)
-    {
-        if (options.EndpointMapper is { } mapper)
-        {
-            var mapped = mapper(new ValkeyClusterEndpoint(host, port));
-            host = mapped.Host;
-            port = mapped.Port;
-        }
-        return ClusterEndpoint.Create(host, port);
     }
 
     private static IReadOnlyList<KeyValuePair<RespValue, RespValue>> ReadMapLike(RespValue value, string context)
@@ -1211,7 +1252,7 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
         if (value is null || value.IsNull)
             return null;
         if (value.AsBytes().Length > MaxEndpointCharacters)
-            throw new ValkeyClusterException("CLUSTER SHARDS returned an oversized text field.");
+            throw new ValkeyClusterException("Cluster discovery returned an oversized text field.");
         return value.AsString();
     }
 

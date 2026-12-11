@@ -82,8 +82,8 @@ batch successfully moves. Error receipt does not imply all-key rollback or autho
 batch. The [two-key partial-success record](resilience-evidence.md#bulk-migrate-partial-success--2026-09-05)
 documents independent per-key placement checks in both batch orders.
 
-Thrown by `ExecuteAsync` and the convenience methods. **Not** thrown by `ExecutePipelineAsync`, which
-returns errors in place — call `ThrowIfError()` on each reply.
+Thrown by `ExecuteAsync` and the convenience methods. Ordinary pipelines return errors in place.
+A rejected `MULTI` throws before the transaction body is sent.
 
 ## `ValkeyAskingException`
 
@@ -118,7 +118,8 @@ The explicit timeout passed to `ExecuteWithDeadlineAsync` or `ExecutePipelineWit
 expired. Its `Timeout` property reports the configured duration. `DeliveryStatus` is `NotSent` when
 admission did not complete and `MayHaveBeenSent` after enqueue.
 
-Unlike caller cancellation, an operation deadline does not interrupt socket I/O and does not
+An unresolved standalone transaction closes its physical connection on expiry.
+For ordinary commands and pipelines, a deadline preserves socket I/O and does not
 immediately invalidate the connection. The background reader retains and drains the timed-out
 operation's FIFO entry before assigning later replies. If that retained response does not drain
 within `ResponseDrainTimeout`, the connection terminates and remaining callers receive
@@ -144,6 +145,8 @@ unsupported.
 | `AUTH`, `SELECT` | Identity and database selection are fixed by `ConnectAsync` options for every caller sharing the socket. |
 | `READONLY`, `READWRITE` | The shared cluster connection's primary routing mode cannot be changed by an individual caller. |
 | `ASKING` | Only the cluster router can pair this one-shot state with its intended command. |
+| `WATCH`, `UNWATCH` | Optimistic locking needs exclusive session ownership. |
+| `MULTI`, `EXEC`, `DISCARD` | Accepted only as the boundaries of one complete standalone transaction batch. Cluster routing rejects them in all calls. |
 | `CLIENT REPLY` | `OFF` and `SKIP` suppress replies, leaving the reader waiting for a frame that never arrives. |
 
 Nothing reached the wire, so the connection is untouched and still usable — including for other
@@ -172,7 +175,7 @@ The library also surfaces standard exceptions directly:
 |---|---|
 | `ValkeyServerException` | yes |
 | `ValkeyUnsupportedCommandException` | yes |
-| `ValkeyCommandTimeoutException` | yes |
+| `ValkeyCommandTimeoutException` | yes for ordinary operations while replies drain, no for unresolved transactions |
 | `InvalidOperationException` from an accessor | yes |
 | `ArgumentException` family (thrown before any write) | yes |
 | `ValkeyProtocolException` | no |

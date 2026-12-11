@@ -21,6 +21,12 @@ await using var valkey = await ValkeyClient.ConnectAsync(
 This is the configuration you want in production. With `CertificateValidationCallback` left `null`,
 the platform validates the chain and the host name against `Host`.
 
+## Limit authenticated cluster destinations
+
+For authenticated clusters,
+[allowlist approved host and port pairs](use-cluster.md#authorize-cluster-destinations)
+before connecting to a password-protected cluster. Keep TLS enabled on every seed.
+
 ## Keep credentials out of source
 
 Read them from configuration, environment, or a secret store. A password in a literal ends up in
@@ -69,19 +75,6 @@ rejected. Only chain errors are re-evaluated, and only against your CA.
 > **A supplied callback replaces platform validation entirely.** The platform result is not consulted
 > afterwards. Whatever your callback returns is the decision, so it must reject everything it has not
 > positively verified.
-
-## What not to do
-
-```csharp
-// Never. This accepts any certificate from any party on the network path,
-// which removes every guarantee TLS provides.
-CertificateValidationCallback = (_, _, _, _) => true,
-```
-
-A callback that returns `true` unconditionally turns TLS into unauthenticated encryption: an attacker
-who can intercept the connection presents their own certificate, you accept it, and they read the
-`AUTH` handshake in clear. Do not use this even in a test helper — use the custom-trust-store pattern
-above with the test CA instead.
 
 ## Verify the connection
 

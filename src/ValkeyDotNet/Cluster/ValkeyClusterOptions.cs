@@ -31,6 +31,13 @@ public sealed class ValkeyClusterOptions
     /// </summary>
     public Func<ValkeyClusterEndpoint, ValkeyClusterEndpoint>? EndpointMapper { get; init; }
 
+    /// <summary>
+    /// Authorizes each normalized destination after endpoint mapping, before publishing a route.
+    /// Hosts are uppercase without IPv6 brackets or a trailing dot. Without a callback, authenticated
+    /// connections are restricted to the successful seed host and port. Explicit seeds are trusted.
+    /// </summary>
+    public Func<ValkeyClusterEndpoint, bool>? EndpointAuthorizer { get; init; }
+
     internal ValkeyClientOptions[] ValidateAndCopySeeds()
     {
         ArgumentNullException.ThrowIfNull(SeedNodes);

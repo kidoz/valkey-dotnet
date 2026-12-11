@@ -36,7 +36,7 @@ public sealed partial class ValkeyClusterClient
                 var slots = await ReadTopologyAsync(
                         client,
                         endpoint,
-                        _options,
+                        _endpoints,
                         _nodeTemplate.UseTls,
                         deadline.Token,
                         subscriptionRecovery: true
@@ -97,6 +97,6 @@ public sealed partial class ValkeyClusterClient
             throw new ValkeyClusterException("Shard subscription redirect does not match the channel slot.");
         }
         var host = redirect.Host.Length == 0 ? source.Host : redirect.Host;
-        return CreateNodeOptions(CreateAnnouncedEndpoint(_options, host, redirect.Port));
+        return CreateNodeOptions(_endpoints.Resolve(host, redirect.Port));
     }
 }

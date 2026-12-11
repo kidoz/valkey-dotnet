@@ -61,6 +61,8 @@ public sealed partial class ValkeyClusterSubscriberTests
             {
                 Cluster = new ValkeyClusterOptions
                 {
+                    EndpointAuthorizer = endpoint =>
+                        endpoint.Host == "127.0.0.1" && (endpoint.Port == origin.Port || endpoint.Port == target.Port),
                     SeedNodes =
                     [
                         new ValkeyClientOptions

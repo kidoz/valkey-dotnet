@@ -83,8 +83,8 @@ foreach (var chunk in keys.Chunk(1_000))
 
 ## What pipelining is not
 
-- **Not a transaction.** Commands are not atomic and other clients interleave. For atomicity use
-  `MULTI`/`EXEC` through [`ExecuteAsync`](send-any-command.md), or a Lua script.
+- **Atomicity.** Other clients can interleave with ordinary batches. Use a
+  [complete standalone transaction pipeline](send-any-command.md#run-a-transaction) or a Lua script.
 - **Not for dependent commands.** The whole batch is submitted before any reply is returned to the
   caller, so a command cannot use an earlier result. Await them separately, or move the logic
   server-side into a script.

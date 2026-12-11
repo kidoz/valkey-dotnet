@@ -79,15 +79,28 @@ public Task<IReadOnlyList<RespValue>> ExecutePipelineWithDeadlineAsync(
     CancellationToken cancellationToken = default)
 ```
 
-Writes every command contiguously, flushes once, then awaits one FIFO reply per command. Returns
+An ordinary pipeline writes every command contiguously, flushes once, then awaits one FIFO reply
+per command. Returns
 replies in request order. **Error replies are returned in place rather than thrown** — call
 `ThrowIfError()` on each.
 Returns an empty list for an empty sequence. Throws `ArgumentNullException` for a null sequence and
 `ArgumentException` when any element is null. Every command is checked against the unsupported list
 before the batch is written, so one `ValkeyUnsupportedCommandException` rejects the batch whole
 rather than half-sending it.
-The deadline method applies one deadline to the whole batch. After enqueue, every positional reply
-is still drained even when the caller's deadline has expired.
+The deadline includes enumeration and encoding. Synchronous enumeration
+cannot be interrupted, so the client checks elapsed time again before admission. Enumeration stops
+at the first command beyond `MaxPendingRequests`. Ordinary batches drain all late positional replies.
+
+### Standalone transactions
+
+A transaction occupies one complete pipeline, beginning with argument-free `MULTI` and ending
+with argument-free `EXEC` or `DISCARD`. Nested transactions, individual transaction commands,
+`WATCH` and `UNWATCH` are rejected before writing. The client holds the write gate from the
+start of the transaction until its final reply. It waits for a simple-string `OK` from `MULTI`
+before sending the remaining commands. A rejected `MULTI` throws `ValkeyServerException`
+without sending the body. The other replies retain their positions, including `EXECABORT`.
+The physical connection closes if the server fails to confirm exit from transaction mode,
+including a deadline that expires with an unresolved transaction.
 
 ## Commands the client refuses
 
@@ -143,9 +156,8 @@ could assign it to another caller. Every other pending caller is faulted with
 failure likewise invalidates the connection and faults all pending work. Calling any method after
 invalidation throws `ObjectDisposedException`.
 
-An explicit operation deadline has different semantics from caller cancellation. It never interrupts
-socket I/O or removes the pending FIFO entry, so it does not invalidate the connection. The deadline
-is measured from admission, but an in-progress socket write is allowed to reach its next safe
+For ordinary commands and pipelines, an explicit deadline preserves pending FIFO entries.
+An in-progress socket write is allowed to reach its next safe
 completion point before the timeout is observed; interrupting a partially written RESP frame would
 make the shared connection unsafe. Timed-out entries remain bounded by `MaxPendingRequests` until
 their replies arrive. If they do not drain within `ResponseDrainTimeout`, the client terminates the
