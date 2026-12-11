@@ -18,7 +18,7 @@ with RESP2, RESP3, TLS, pipelining, and cluster routing.
 
 ## Status
 
-ValkeyDotNet 1.2.1 is a stable release for standalone Valkey and primary-routed Valkey
+ValkeyDotNet 1.3.0 is a stable release for standalone Valkey and primary-routed Valkey
 Cluster workloads. Supported features are implemented and tested; unsupported behavior fails
 explicitly. See the [changelog](CHANGELOG.md) for release notes.
 
@@ -45,9 +45,11 @@ Implemented:
   BCAST/PREFIX
 - A [standalone connection owner](docs/reference/connection-owner.md) with bounded recovery and
   explicit retry authorization, structured Lua scripting, and isolated per-operation deadlines
+- Complete standalone `MULTI`/`EXEC` transaction pipelines and
+  [endpoint authorization](docs/reference/valkey-cluster-client.md#options) for authenticated clusters
 - Opt-in owner [metrics and tracing](docs/reference/diagnostics.md), free of command or payload capture
 
-Not included in 1.2.1: replica reads, cluster-wide scans, Sentinel discovery, and general-purpose
+Not included in 1.3.0: replica reads, cluster-wide scans, Sentinel discovery, and general-purpose
 pooling. See
 [the connection model](docs/explanation/connection-model.md) for why, and
 [why managed-only](docs/explanation/why-managed-only.md) for the positioning.
@@ -61,7 +63,7 @@ pooling. See
 ## Installation
 
 ```xml
-<PackageReference Include="ValkeyDotNet" Version="1.2.1" />
+<PackageReference Include="ValkeyDotNet" Version="1.3.0" />
 ```
 
 ## Documentation
@@ -176,8 +178,10 @@ preserve protocol synchronization. Check each reply; an unchecked result hides f
 
 ## Build and test
 
-Install the .NET 11 SDK (pinned via `global.json`) and the .NET 10 runtime to run the unit suite on
-both frameworks.
+With the .NET 11 SDK (pinned via `global.json`), run `just test-net11` to build the library and
+run its unit tests on .NET 11. The equivalent command is
+`dotnet test --project tests/ValkeyDotNet.Tests --framework net11.0`.
+Install the .NET 10 runtime as well for `just test` and `just ci`, which run both targets.
 
 Common tasks are exposed via [`just`](https://github.com/casey/just) (see `justfile`):
 

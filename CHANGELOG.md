@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.3.0] - 2026-12-12
+
+### Changed
+
+- Authenticated clusters now require `ValkeyClusterOptions.EndpointAuthorizer` to approve announced
+  destinations beyond the successful seed, including mapped endpoints and sharded subscribers.
+- Cluster calls reject transaction controls. Standalone transactions require one complete
+  `MULTI` through `EXEC` or `DISCARD` pipeline. The client waits for `MULTI` approval before
+  writing the body and retires the connection if transaction exit is uncertain.
+  Separate transaction commands, `WATCH` and `UNWATCH` are unsupported.
+- Update xUnit v3 and TraceEvent package dependencies to their latest stable versions.
+
+### Fixed
+
+- Preserve earlier delivery and the full operation timeout on redirected commands and scripts.
+- Count enumeration and encoding against pipeline deadlines and stop at the first excess command.
+- Dispose failed discovery connections and reclaim closed node capacity across topology changes.
+- Accept shards without slots and honor null or empty preferred endpoints during discovery.
+
 ## [1.2.1] - 2026-11-18
 
 ### Added
