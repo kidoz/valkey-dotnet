@@ -7,33 +7,16 @@ public sealed partial class ValkeyClient
     private async Task<IReadOnlyList<RespValue>> SendTransactionAsync(
         byte[][] payloads,
         bool discard,
-        TimeSpan? timeout,
-        long startedAt,
+        OperationDeadline deadline,
         CancellationToken cancellationToken
     )
     {
-        if (RemainingAdmissionTime(timeout, startedAt) is { } remaining)
-        {
-            if (!await _writeGate.WaitAsync(remaining, cancellationToken).ConfigureAwait(false))
-            {
-                throw new ValkeyCommandTimeoutException(timeout!.Value, ValkeyCommandDeliveryStatus.NotSent);
-            }
-        }
-        else
-        {
-            await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        }
+        await deadline.EnterAsync(_writeGate, cancellationToken).ConfigureAwait(false);
 
         var entered = false;
         try
         {
-            var start = await SendMultiplexedAsync(
-                    [payloads[0]],
-                    timeout,
-                    startedAt,
-                    cancellationToken,
-                    ownsWriteGate: true
-                )
+            var start = await SendMultiplexedAsync([payloads[0]], deadline, cancellationToken, ownsWriteGate: true)
                 .ConfigureAwait(false);
             start[0].ThrowIfError();
             entered = true;
@@ -44,8 +27,7 @@ public sealed partial class ValkeyClient
 
             var body = await SendMultiplexedAsync(
                     payloads[1..],
-                    timeout,
-                    startedAt,
+                    deadline.AfterSend(),
                     cancellationToken,
                     ownsWriteGate: true
                 )

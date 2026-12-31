@@ -19,7 +19,7 @@ public sealed partial class ValkeySubscriber
         }
     }
 
-    private bool Disconnect(Connection connection, Exception error)
+    private bool Disconnect(PhysicalConnection connection, Exception error)
     {
         lock (_sync)
         {
@@ -142,7 +142,9 @@ public sealed partial class ValkeySubscriber
             ShardSubscriptionRedirectException? redirect = null;
             try
             {
-                var replacement = await Connection.OpenAsync(route.Item1, token, route.Item2).ConfigureAwait(false);
+                var replacement = await PhysicalConnection
+                    .OpenSubscriberAsync(route.Item1, route.Item2, token)
+                    .ConfigureAwait(false);
                 try
                 {
                     lock (_sync)

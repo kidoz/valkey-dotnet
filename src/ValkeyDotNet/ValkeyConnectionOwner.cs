@@ -1,8 +1,4 @@
-using System.Diagnostics;
-using System.Net.Sockets;
 using System.Runtime.ExceptionServices;
-using System.Security.Authentication;
-using System.Security.Cryptography;
 using ValkeyDotNet.Diagnostics;
 using ValkeyDotNet.Protocol;
 
@@ -12,7 +8,7 @@ namespace ValkeyDotNet;
 /// Owns and replaces a standalone physical connection. Admission is bounded; ordinary commands,
 /// scripts, and pipelines are never replayed. Connection establishment is shared by concurrent callers.
 /// </summary>
-public sealed class ValkeyConnectionOwner : IAsyncDisposable
+public sealed partial class ValkeyConnectionOwner : IAsyncDisposable
 {
     private readonly ValkeyConnectionOwnerOptions _options;
     private readonly TrackingSession? _tracking;
@@ -48,9 +44,11 @@ public sealed class ValkeyConnectionOwner : IAsyncDisposable
         get
         {
             lock (_sync)
+            {
                 return _state == ValkeyConnectionState.Connected && _client?.IsDisposed == true
                     ? ValkeyConnectionState.Disconnected
                     : _state;
+            }
         }
     }
 
@@ -59,15 +57,15 @@ public sealed class ValkeyConnectionOwner : IAsyncDisposable
 
     /// <summary>Warms the connection using bounded shared connection attempts.</summary>
     public async Task ConnectAsync(CancellationToken cancellationToken = default) =>
-        _ = await RunAsync(static (_, _, _) => Task.FromResult(true), null, false, "connect", cancellationToken)
+        _ = await RunAsync(static (_, _, _) => Task.FromResult(true), default, false, "connect", cancellationToken)
             .ConfigureAwait(false);
 
     public Task<RespValue> ExecuteAsync(ValkeyCommand command, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(command);
         return RunAsync(
-            (client, _, token) => client.ExecuteAsync(command, token),
-            null,
+            (client, deadline, token) => client.ExecuteCoreAsync(command, deadline, token),
+            default,
             false,
             "command",
             cancellationToken
@@ -83,8 +81,8 @@ public sealed class ValkeyConnectionOwner : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(command);
         return RunAsync(
-            (client, remaining, token) => client.ExecuteWithDeadlineAsync(command, remaining!.Value, token),
-            ValkeyClient.ValidateOperationTimeout(timeout),
+            (client, deadline, token) => client.ExecuteCoreAsync(command, deadline, token),
+            new OperationDeadline(timeout),
             false,
             "command",
             cancellationToken
@@ -100,8 +98,8 @@ public sealed class ValkeyConnectionOwner : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(command);
         return RunAsync(
-            (client, _, token) => client.ExecuteAsync(command, token),
-            null,
+            (client, deadline, token) => client.ExecuteCoreAsync(command, deadline, token),
+            default,
             true,
             "command",
             cancellationToken
@@ -117,8 +115,8 @@ public sealed class ValkeyConnectionOwner : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(command);
         return RunAsync(
-            (client, remaining, token) => client.ExecuteWithDeadlineAsync(command, remaining!.Value, token),
-            ValkeyClient.ValidateOperationTimeout(timeout),
+            (client, deadline, token) => client.ExecuteCoreAsync(command, deadline, token),
+            new OperationDeadline(timeout),
             true,
             "command",
             cancellationToken
@@ -133,8 +131,8 @@ public sealed class ValkeyConnectionOwner : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(commands);
         return RunAsync(
-            (client, _, token) => client.ExecutePipelineAsync(commands, token),
-            null,
+            (client, deadline, token) => client.ExecutePipelineCoreAsync(commands, deadline, token),
+            default,
             false,
             "pipeline",
             cancellationToken
@@ -152,8 +150,8 @@ public sealed class ValkeyConnectionOwner : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(keys);
         ArgumentNullException.ThrowIfNull(arguments);
         return RunAsync(
-            (client, _, token) => client.ExecuteScriptAsync(script, keys, arguments, token),
-            null,
+            (client, deadline, token) => client.ExecuteScriptAsync(script, keys, arguments, deadline, token),
+            default,
             false,
             "script",
             cancellationToken
@@ -169,8 +167,8 @@ public sealed class ValkeyConnectionOwner : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(commands);
         return RunAsync(
-            (client, remaining, token) => client.ExecutePipelineWithDeadlineAsync(commands, remaining!.Value, token),
-            ValkeyClient.ValidateOperationTimeout(timeout),
+            (client, deadline, token) => client.ExecutePipelineCoreAsync(commands, deadline, token),
+            new OperationDeadline(timeout),
             false,
             "pipeline",
             cancellationToken
@@ -190,9 +188,8 @@ public sealed class ValkeyConnectionOwner : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(keys);
         ArgumentNullException.ThrowIfNull(arguments);
         return RunAsync(
-            (client, remaining, token) =>
-                client.ExecuteScriptWithDeadlineAsync(script, keys, arguments, remaining!.Value, token),
-            ValkeyClient.ValidateOperationTimeout(timeout),
+            (client, deadline, token) => client.ExecuteScriptAsync(script, keys, arguments, deadline, token),
+            new OperationDeadline(timeout),
             false,
             "script",
             cancellationToken
@@ -200,31 +197,31 @@ public sealed class ValkeyConnectionOwner : IAsyncDisposable
     }
 
     private Task<T> RunAsync<T>(
-        Func<ValkeyClient, TimeSpan?, CancellationToken, Task<T>> operation,
-        TimeSpan? timeout,
+        Func<ValkeyClient, OperationDeadline, CancellationToken, Task<T>> operation,
+        OperationDeadline deadline,
         bool retryable,
         string kind,
         CancellationToken cancellationToken
     ) =>
         _options.EnableTelemetry
-            ? RunWithTelemetryAsync(operation, timeout, retryable, kind, cancellationToken)
-            : RunCoreAsync(operation, timeout, retryable, cancellationToken);
+            ? RunWithTelemetryAsync(operation, deadline, retryable, kind, cancellationToken)
+            : RunCoreAsync(operation, deadline, retryable, cancellationToken);
 
     private Task<T> RunWithTelemetryAsync<T>(
-        Func<ValkeyClient, TimeSpan?, CancellationToken, Task<T>> operation,
-        TimeSpan? timeout,
+        Func<ValkeyClient, OperationDeadline, CancellationToken, Task<T>> operation,
+        OperationDeadline deadline,
         bool retryable,
         string kind,
         CancellationToken cancellationToken
     ) =>
         OwnerDiagnostics.TrackOperationAsync(
             kind,
-            () => RunCoreAsync(operation, timeout, retryable, cancellationToken)
+            () => RunCoreAsync(operation, deadline, retryable, cancellationToken)
         );
 
     private async Task<T> RunCoreAsync<T>(
-        Func<ValkeyClient, TimeSpan?, CancellationToken, Task<T>> operation,
-        TimeSpan? timeout,
+        Func<ValkeyClient, OperationDeadline, CancellationToken, Task<T>> operation,
+        OperationDeadline deadline,
         bool retryable,
         CancellationToken cancellationToken
     )
@@ -234,27 +231,23 @@ public sealed class ValkeyConnectionOwner : IAsyncDisposable
         {
             ThrowIfDisposed();
             if (_activeOperations >= _options.MaxConcurrentOperations)
+            {
                 throw new ValkeyCapacityException();
+            }
+
             _activeOperations++;
         }
-        var startedAt = Stopwatch.GetTimestamp();
-        var priorAmbiguousAttempt = false;
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
         try
         {
             for (var retry = 0; ; retry++)
             {
                 linked.Token.ThrowIfCancellationRequested();
-                if (timeout is { } budget)
-                    _ = Remaining(budget, startedAt);
-                var connection = GetConnectionTask();
-                var client = timeout is { } duration
-                    ? await connection.WaitAsync(Remaining(duration, startedAt), linked.Token).ConfigureAwait(false)
-                    : await connection.WaitAsync(linked.Token).ConfigureAwait(false);
-                var remaining = timeout is { } limit ? Remaining(limit, startedAt) : (TimeSpan?)null;
+                var client = await AcquireAsync(deadline, linked.Token).ConfigureAwait(false);
                 try
                 {
-                    return await operation(client, remaining, linked.Token).ConfigureAwait(false);
+                    deadline.Remaining();
+                    return await operation(client, deadline, linked.Token).ConfigureAwait(false);
                 }
                 catch (Exception exception)
                     when (!_shutdown.IsCancellationRequested
@@ -264,26 +257,41 @@ public sealed class ValkeyConnectionOwner : IAsyncDisposable
                         )
                     )
                 {
-                    priorAmbiguousAttempt |=
-                        (exception as IValkeyCommandFailure)?.DeliveryStatus
-                        == ValkeyCommandDeliveryStatus.MayHaveBeenSent;
+                    if (
+                        exception is IValkeyCommandFailure
+                        {
+                            DeliveryStatus: ValkeyCommandDeliveryStatus.MayHaveBeenSent
+                        }
+                    )
+                    {
+                        deadline = deadline.AfterSend();
+                    }
                     await RetireAsync(client).ConfigureAwait(false);
                     if (retryable && retry < _options.MaxCommandRetries)
+                    {
                         continue;
+                    }
+
                     if (exception is ObjectDisposedException)
+                    {
                         throw new ValkeyConnectionException(
                             "The Valkey connection closed before command admission.",
                             exception,
-                            priorAmbiguousAttempt
+                            deadline.PreviouslySent
                                 ? ValkeyCommandDeliveryStatus.MayHaveBeenSent
                                 : ValkeyCommandDeliveryStatus.NotSent
                         );
+                    }
+
                     throw;
                 }
                 catch
                 {
                     if (client.IsDisposed)
+                    {
                         await RetireAsync(client).ConfigureAwait(false);
+                    }
+
                     throw;
                 }
             }
@@ -292,176 +300,17 @@ public sealed class ValkeyConnectionOwner : IAsyncDisposable
         {
             throw new ObjectDisposedException(nameof(ValkeyConnectionOwner));
         }
-        catch (OperationCanceledException) when (priorAmbiguousAttempt)
+        catch (OperationCanceledException) when (deadline.PreviouslySent)
         {
             throw new ValkeyCommandCanceledException(cancellationToken);
-        }
-        catch (TimeoutException exception) when (timeout is { })
-        {
-            throw new ValkeyCommandTimeoutException(
-                timeout.Value,
-                priorAmbiguousAttempt ? ValkeyCommandDeliveryStatus.MayHaveBeenSent
-                    : exception is ValkeyCommandTimeoutException commandTimeout ? commandTimeout.DeliveryStatus
-                    : ValkeyCommandDeliveryStatus.NotSent
-            );
-        }
-        catch (ValkeyConnectionException exception)
-            when (priorAmbiguousAttempt && exception.DeliveryStatus == ValkeyCommandDeliveryStatus.NotSent)
-        {
-            throw new ValkeyConnectionException("Valkey recovery failed after an earlier command attempt.", exception);
         }
         finally
         {
             lock (_sync)
+            {
                 _activeOperations--;
-        }
-    }
-
-    private Task<ValkeyClient> GetConnectionTask()
-    {
-        TaskCompletionSource<ValkeyClient> completion;
-        lock (_sync)
-        {
-            ThrowIfDisposed();
-            _terminalFailure?.Throw();
-            if (_client is { IsDisposed: false } healthy)
-                return Task.FromResult(healthy);
-            if (_connecting is not null)
-                return _connecting;
-            if (_client is not null)
-            {
-                _client = null;
-                RecordFailure();
-            }
-            completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            _connecting = completion.Task;
-            _state = _everConnected ? ValkeyConnectionState.Reconnecting : ValkeyConnectionState.Connecting;
-        }
-        _ = EstablishAsync(completion);
-        _ = ObserveAsync(completion.Task);
-        return completion.Task;
-    }
-
-    private async Task EstablishAsync(TaskCompletionSource<ValkeyClient> completion)
-    {
-        try
-        {
-            for (var attempt = 0; ; attempt++)
-            {
-                TimeSpan delay;
-                lock (_sync)
-                    delay = _reconnectDelay - Stopwatch.GetElapsedTime(_lastFailureAt);
-                if (delay > TimeSpan.Zero)
-                    await Task.Delay(delay, _shutdown.Token).ConfigureAwait(false);
-                _shutdown.Token.ThrowIfCancellationRequested();
-                ValkeyClient candidate;
-                try
-                {
-                    candidate = _options.EnableTelemetry
-                        ? await OwnerDiagnostics.TrackConnectionAsync(ConnectPhysicalAsync).ConfigureAwait(false)
-                        : await ConnectPhysicalAsync().ConfigureAwait(false);
-                }
-                catch (Exception exception)
-                    when (exception is IOException or SocketException or TimeoutException or ValkeyConnectionException)
-                {
-                    lock (_sync)
-                        RecordFailure();
-                    if (attempt + 1 >= _options.MaxConnectAttempts)
-                        throw new ValkeyConnectionException(
-                            "The Valkey connection attempts were exhausted.",
-                            exception,
-                            ValkeyCommandDeliveryStatus.NotSent
-                        );
-                    continue;
-                }
-                bool accepted;
-                bool reconnected;
-                lock (_sync)
-                {
-                    reconnected = _everConnected;
-                    accepted = _disposal is null && !candidate.IsDisposed;
-                    if (accepted)
-                    {
-                        _client = candidate;
-                        _everConnected = true;
-                        _failures = 0;
-                        _reconnectDelay = TimeSpan.Zero;
-                        _state = ValkeyConnectionState.Connected;
-                        _connecting = null;
-                        completion.TrySetResult(candidate);
-                    }
-                }
-                if (accepted)
-                {
-                    if (reconnected && _options.EnableTelemetry)
-                        OwnerDiagnostics.Reconnected();
-                    return;
-                }
-                await candidate.DisposeAsync().ConfigureAwait(false);
-                _shutdown.Token.ThrowIfCancellationRequested();
-                lock (_sync)
-                    RecordFailure();
-                if (attempt + 1 < _options.MaxConnectAttempts)
-                    continue;
-                throw new ValkeyConnectionException(
-                    "The Valkey connection closed during initialization.",
-                    new IOException("Connection closed."),
-                    ValkeyCommandDeliveryStatus.NotSent
-                );
             }
         }
-        catch (Exception exception)
-        {
-            lock (_sync)
-            {
-                _connecting = null;
-                if (_disposal is null)
-                {
-                    var terminal =
-                        exception
-                        is AuthenticationException
-                            or ValkeyServerException
-                            or ValkeyProtocolException
-                            or ArgumentException;
-                    if (terminal)
-                        _terminalFailure = ExceptionDispatchInfo.Capture(exception);
-                    _state = terminal ? ValkeyConnectionState.Faulted : ValkeyConnectionState.Disconnected;
-                }
-                completion.TrySetException(exception);
-            }
-        }
-    }
-
-    private Task<ValkeyClient> ConnectPhysicalAsync() =>
-        ValkeyClient.ConnectCoreAsync(_options.Connection, _tracking, _shutdown.Token);
-
-    private async Task RetireAsync(ValkeyClient client)
-    {
-        lock (_sync)
-        {
-            if (ReferenceEquals(_client, client))
-            {
-                _client = null;
-                RecordFailure();
-                if (_disposal is null)
-                    _state = ValkeyConnectionState.Disconnected;
-            }
-        }
-        await client.DisposeAsync().ConfigureAwait(false);
-    }
-
-    // Called under _sync. The capped equal-jitter delay persists between failed acquisition cycles.
-    private void RecordFailure()
-    {
-        _failures = Math.Min(_failures + 1, 31);
-        var cap = Math.Min(
-            _options.MaxReconnectDelay.TotalMilliseconds,
-            _options.InitialReconnectDelay.TotalMilliseconds * Math.Pow(2, _failures - 1)
-        );
-        _reconnectDelay = TimeSpan.FromMilliseconds(
-            cap * (0.5 + RandomNumberGenerator.GetInt32(1_000_000) / 2_000_000d)
-        );
-        _lastFailureAt = Stopwatch.GetTimestamp();
     }
 
     public ValueTask DisposeAsync()
@@ -472,7 +321,10 @@ public sealed class ValkeyConnectionOwner : IAsyncDisposable
         lock (_sync)
         {
             if (_disposal is not null)
+            {
                 return new ValueTask(_disposal);
+            }
+
             completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
             _disposal = completion.Task;
             _state = ValkeyConnectionState.Disposed;
@@ -494,9 +346,15 @@ public sealed class ValkeyConnectionOwner : IAsyncDisposable
         {
             await _shutdown.CancelAsync().ConfigureAwait(false);
             if (client is not null)
+            {
                 await client.DisposeAsync().ConfigureAwait(false);
+            }
+
             if (connecting is not null)
+            {
                 await ObserveAsync(connecting).ConfigureAwait(false);
+            }
+
             completion.TrySetResult();
         }
         catch (Exception exception)
@@ -514,12 +372,6 @@ public sealed class ValkeyConnectionOwner : IAsyncDisposable
         catch
         { /* Every waiter observes its own failure; abandoned shared attempts are also observed. */
         }
-    }
-
-    private static TimeSpan Remaining(TimeSpan timeout, long startedAt)
-    {
-        var remaining = timeout - Stopwatch.GetElapsedTime(startedAt);
-        return remaining > TimeSpan.Zero ? remaining : throw new TimeoutException("The operation deadline elapsed.");
     }
 
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposal is not null, this);

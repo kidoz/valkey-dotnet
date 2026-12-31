@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net.Sockets;
 using ValkeyDotNet.Cluster;
 using ValkeyDotNet.Protocol;
@@ -33,7 +32,7 @@ public sealed partial class ValkeySubscriber : IAsyncDisposable
     private readonly ShardSubscriptionRecovery? _topologyRecovery;
     private Exception? _topologyFailure;
     private long _successfulRelocations;
-    private Connection _connection;
+    private PhysicalConnection _connection;
     private readonly object _sync = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly CancellationTokenSource _shutdown = new();
@@ -55,7 +54,7 @@ public sealed partial class ValkeySubscriber : IAsyncDisposable
 
     private ValkeySubscriber(
         ValkeySubscriberOptions options,
-        Connection connection,
+        PhysicalConnection connection,
         bool clusterManaged,
         bool asking,
         ShardSubscriptionRecovery? topologyRecovery
@@ -149,8 +148,8 @@ public sealed partial class ValkeySubscriber : IAsyncDisposable
     )
     {
         options.Validate();
-        var connection = await Connection
-            .OpenAsync(options.Connection, cancellationToken, asking)
+        var connection = await PhysicalConnection
+            .OpenSubscriberAsync(options.Connection, asking, cancellationToken)
             .ConfigureAwait(false);
         var subscriber = new ValkeySubscriber(options, connection, clusterManaged, asking, topologyRecovery);
         subscriber._readLoop = subscriber.ReadAsync();
@@ -214,7 +213,7 @@ public sealed partial class ValkeySubscriber : IAsyncDisposable
             ThrowIfRecovering();
         }
 
-        var started = await EnterAsync(cancellationToken).ConfigureAwait(false);
+        var deadline = await EnterAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             // Copy only after bounded admission. Never retain mutable caller storage.
@@ -226,7 +225,8 @@ public sealed partial class ValkeySubscriber : IAsyncDisposable
             {
                 ThrowIfClosed();
                 ThrowIfRecovering();
-                Remaining(started, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                deadline.Remaining();
                 if (_handles >= _options.MaxSubscriptions)
                 {
                     throw new ValkeyCapacityException("The subscriber's subscription capacity is full.");
@@ -250,7 +250,7 @@ public sealed partial class ValkeySubscriber : IAsyncDisposable
                         _registrations.Add(key, registration);
                         _handles++;
                     },
-                    started,
+                    deadline,
                     cancellationToken
                 )
                 .ConfigureAwait(false);
@@ -278,10 +278,10 @@ public sealed partial class ValkeySubscriber : IAsyncDisposable
             }
         }
 
-        long started;
+        OperationDeadline deadline;
         try
         {
-            started = await EnterAsync(cancellationToken).ConfigureAwait(false);
+            deadline = await EnterAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (ObjectDisposedException)
         {
@@ -306,7 +306,8 @@ public sealed partial class ValkeySubscriber : IAsyncDisposable
                 }
 
                 ThrowIfClosed();
-                Remaining(started, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                deadline.Remaining();
                 registration = _registrations[handle.Key];
                 if (_recovering || registration.Handles.Count > 1)
                 {
@@ -318,7 +319,7 @@ public sealed partial class ValkeySubscriber : IAsyncDisposable
                     UnsubscribeKind(registration.Pattern),
                     registration,
                     () => Remove(handle, registration),
-                    started,
+                    deadline,
                     cancellationToken
                 )
                 .ConfigureAwait(false);
@@ -342,9 +343,9 @@ public sealed partial class ValkeySubscriber : IAsyncDisposable
         handle.Complete(null);
     }
 
-    private async Task<long> EnterAsync(CancellationToken token)
+    private async Task<OperationDeadline> EnterAsync(CancellationToken token)
     {
-        var started = Stopwatch.GetTimestamp();
+        var deadline = new OperationDeadline(_options.OperationTimeout);
         token.ThrowIfCancellationRequested();
         lock (_sync)
         {
@@ -361,7 +362,7 @@ public sealed partial class ValkeySubscriber : IAsyncDisposable
         try
         {
             await _gate.WaitAsync(timeout.Token).ConfigureAwait(false);
-            return started;
+            return deadline;
         }
         catch (OperationCanceledException)
         {
@@ -376,20 +377,8 @@ public sealed partial class ValkeySubscriber : IAsyncDisposable
                 ThrowIfClosed();
             }
 
-            throw new ValkeyCommandTimeoutException(_options.OperationTimeout, ValkeyCommandDeliveryStatus.NotSent);
+            throw deadline.Expired();
         }
-    }
-
-    private TimeSpan Remaining(long started, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        var remaining = _options.OperationTimeout - Stopwatch.GetElapsedTime(started);
-        if (remaining <= TimeSpan.Zero)
-        {
-            throw new ValkeyCommandTimeoutException(_options.OperationTimeout, ValkeyCommandDeliveryStatus.NotSent);
-        }
-
-        return remaining;
     }
 
     private void Exit()
@@ -405,7 +394,7 @@ public sealed partial class ValkeySubscriber : IAsyncDisposable
         string kind,
         Registration registration,
         Action confirm,
-        long started,
+        OperationDeadline deadline,
         CancellationToken cancellationToken
     )
     {
@@ -414,14 +403,16 @@ public sealed partial class ValkeySubscriber : IAsyncDisposable
         // can follow a valid ACK immediately. Caller cancellation and the operation deadline remain
         // independent; socket disposal interrupts an outstanding write on terminal shutdown.
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(Remaining(started, cancellationToken));
+        cancellationToken.ThrowIfCancellationRequested();
+        timeout.CancelAfter(deadline.Remaining()!.Value);
         var pending = new Pending(kind, registration, confirm);
-        Connection connection;
+        PhysicalConnection connection;
         lock (_sync)
         {
             ThrowIfClosed();
             ThrowIfRecovering();
             cancellationToken.ThrowIfCancellationRequested();
+            deadline.Remaining();
             connection = _connection;
             _pending = pending;
         }
@@ -452,10 +443,7 @@ public sealed partial class ValkeySubscriber : IAsyncDisposable
 
             Exception error = cancellationToken.IsCancellationRequested
                 ? new ValkeyCommandCanceledException(cancellationToken)
-                : new ValkeyCommandTimeoutException(
-                    _options.OperationTimeout,
-                    ValkeyCommandDeliveryStatus.MayHaveBeenSent
-                );
+                : deadline.AfterSend().Expired();
             Close(error);
             throw error;
         }

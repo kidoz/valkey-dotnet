@@ -18,10 +18,12 @@ public sealed class ValkeyCommand
             // Command names are ASCII on the wire. Encoding anything else would silently substitute
             // '?' and send a command the caller never wrote.
             if (character is < '!' or > '~')
+            {
                 throw new ArgumentException(
                     "A command name must be printable ASCII with no whitespace or control characters.",
                     nameof(name)
                 );
+            }
         }
 
         Name = name.ToUpperInvariant();
@@ -37,4 +39,41 @@ public sealed class ValkeyCommand
 
     internal ReadOnlyMemory<byte> NameBytes => _name;
     internal ReadOnlySpan<ValkeyArgument> ArgumentsSpan => _arguments;
+
+    internal static ValkeyCommand CreateSet(
+        ValkeyArgument key,
+        ReadOnlyMemory<byte> value,
+        TimeSpan? expiry,
+        bool onlyIfNotExists,
+        bool onlyIfExists
+    )
+    {
+        if (onlyIfNotExists && onlyIfExists)
+        {
+            throw new ArgumentException("NX and XX cannot be used together.");
+        }
+
+        var arguments = new List<ValkeyArgument> { key, new(value) };
+        if (expiry is { } duration)
+        {
+            if (duration <= TimeSpan.Zero)
+            {
+                throw new ArgumentOutOfRangeException(nameof(expiry));
+            }
+
+            arguments.Add("PX");
+            arguments.Add((long)Math.Ceiling(duration.TotalMilliseconds));
+        }
+        if (onlyIfNotExists)
+        {
+            arguments.Add("NX");
+        }
+
+        if (onlyIfExists)
+        {
+            arguments.Add("XX");
+        }
+
+        return new ValkeyCommand("SET", arguments.ToArray());
+    }
 }
