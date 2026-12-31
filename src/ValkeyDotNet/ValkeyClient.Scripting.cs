@@ -123,19 +123,4 @@ public sealed partial class ValkeyClient
 
     private static bool IsScriptCacheMiss(ValkeyServerException exception) =>
         exception.Message is "NOSCRIPT No matching script." or "NOSCRIPT No matching script. Please use EVAL.";
-
-    internal Task<RespValue> ExecuteScriptCoreAsync(
-        ValkeyScript script,
-        ValkeyCommand hashCommand,
-        bool asking,
-        TimeSpan? timeout,
-        CancellationToken cancellationToken
-    ) =>
-        ExecuteScriptCoreAsync(
-            script,
-            hashCommand,
-            asking,
-            timeout is { } budget ? new OperationDeadline(budget) : default,
-            cancellationToken
-        );
 }

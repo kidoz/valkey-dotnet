@@ -11,12 +11,10 @@ public sealed partial class ValkeyClusterClient
         ThrowIfDisposed();
         var candidates = new List<ClusterEndpoint>(maxEndpoints) { _seedEndpoint };
         var seen = new HashSet<ClusterEndpoint> { _seedEndpoint };
-        foreach (var slot in Volatile.Read(ref _slots))
+        var snapshot = Volatile.Read(ref _slots);
+        for (var index = 0; index < ClusterHashSlot.Count && candidates.Count < maxEndpoints; index++)
         {
-            if (candidates.Count == maxEndpoints)
-            {
-                break;
-            }
+            var slot = snapshot[index];
             if (slot is { } endpoint && seen.Add(endpoint))
             {
                 candidates.Add(endpoint);

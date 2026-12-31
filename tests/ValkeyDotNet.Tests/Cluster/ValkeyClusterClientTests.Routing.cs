@@ -227,4 +227,74 @@ public sealed partial class ValkeyClusterClientTests
             }
         }
     }
+
+    private static ValkeyClientOptions ShortTimeout(int port) =>
+        new()
+        {
+            Host = "127.0.0.1",
+            Port = port,
+            ConnectTimeout = TimeSpan.FromMilliseconds(500),
+        };
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DiscoveryTimeoutAdvancesToNextSeed(bool fallback)
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var stalled = FakeValkeyServer.Start(async session =>
+        {
+            await session.ExpectHandshakeAsync();
+            Assert.Equal(["CLUSTER", "SHARDS"], await session.ReadCommandAsync());
+            if (fallback)
+            {
+                await session.SendAsync("-ERR unsupported\r\n");
+                Assert.Equal(["CLUSTER", "SLOTS"], await session.ReadCommandAsync());
+            }
+            await session.ReadCommandAsync();
+        });
+        FakeValkeyServer? seed = null;
+        await using var backup = seed = FakeValkeyServer.Start(async session =>
+        {
+            await session.ExpectHandshakeAsync();
+            await session.ReadCommandAsync();
+            await session.SendAsync(ShardsTopology(seed!.Port));
+            Assert.Equal(["PING"], await session.ReadCommandAsync());
+            await session.SendAsync("+PONG\r\n");
+        });
+        using var guard = CancellationTokenSource.CreateLinkedTokenSource(token);
+        guard.CancelAfter(TimeSpan.FromSeconds(5));
+        await using var cluster = await ValkeyClusterClient.ConnectAsync(
+            new() { SeedNodes = [ShortTimeout(stalled.Port), backup.ClientOptions()] },
+            guard.Token
+        );
+        Assert.Equal("PONG", await cluster.PingAsync(guard.Token));
+        await stalled.Session.WaitAsync(guard.Token);
+        Assert.Equal(fallback ? 3 : 2, stalled.ReceivedCommands.Count);
+    }
+
+    [Fact]
+    public async Task RefreshDeadlineLeavesThePublishedMapUsable()
+    {
+        var token = TestContext.Current.CancellationToken;
+        FakeValkeyServer? seed = null;
+        await using var server = seed = FakeValkeyServer.Start(async session =>
+        {
+            await session.ExpectHandshakeAsync();
+            await session.ReadCommandAsync();
+            await session.SendAsync(ShardsTopology(seed!.Port));
+            Assert.Equal(["CLUSTER", "SHARDS"], await session.ReadCommandAsync());
+            Assert.Equal(["GET", "x"], await session.ReadCommandAsync());
+            await session.SendAsync(ShardsTopology(seed.Port) + "+ok\r\n");
+        });
+        await using var cluster = await ValkeyClusterClient.ConnectAsync(
+            new() { SeedNodes = [ShortTimeout(server.Port)] },
+            token
+        );
+        var error = await Assert.ThrowsAsync<ValkeyCommandTimeoutException>(() =>
+            cluster.RefreshTopologyAsync(token).WaitAsync(TimeSpan.FromSeconds(5), token)
+        );
+        Assert.Equal(ValkeyCommandDeliveryStatus.MayHaveBeenSent, error.DeliveryStatus);
+        Assert.Equal("ok", await cluster.GetStringAsync("x", token));
+    }
 }

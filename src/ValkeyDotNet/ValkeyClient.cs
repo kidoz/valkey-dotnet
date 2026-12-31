@@ -316,24 +316,4 @@ public sealed partial class ValkeyClient : IAsyncDisposable
             await responseLoop.ConfigureAwait(false);
         }
     }
-
-    internal static TimeSpan ValidateOperationTimeout(TimeSpan timeout)
-    {
-        if (timeout <= TimeSpan.Zero || timeout.TotalMilliseconds > uint.MaxValue - 1)
-        {
-            throw new ArgumentOutOfRangeException(nameof(timeout));
-        }
-        return timeout;
-    }
-
-    internal Task<RespValue> SendAskingCommandAsync(
-        ValkeyCommand command,
-        TimeSpan? timeout,
-        CancellationToken cancellationToken
-    ) =>
-        SendAskingCommandAsync(
-            command,
-            timeout is { } budget ? new OperationDeadline(budget) : default,
-            cancellationToken
-        );
 }
