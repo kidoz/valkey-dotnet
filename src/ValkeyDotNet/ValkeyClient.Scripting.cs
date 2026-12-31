@@ -26,9 +26,7 @@ public sealed partial class ValkeyClient
         CancellationToken cancellationToken = default
     )
     {
-        ArgumentNullException.ThrowIfNull(script);
-        var command = script.CreateCommand(keys, arguments, useHash: true);
-        return ExecuteScriptCoreAsync(script, command, false, new OperationDeadline(timeout), cancellationToken);
+        return ExecuteScriptAsync(script, keys, arguments, new OperationDeadline(timeout), cancellationToken);
     }
 
     internal Task<RespValue> ExecuteScriptAsync(
@@ -40,6 +38,7 @@ public sealed partial class ValkeyClient
     )
     {
         ArgumentNullException.ThrowIfNull(script);
+        cancellationToken.ThrowIfCancellationRequested();
         var command = script.CreateCommand(keys, arguments, useHash: true);
         return ExecuteScriptCoreAsync(script, command, false, deadline, cancellationToken);
     }

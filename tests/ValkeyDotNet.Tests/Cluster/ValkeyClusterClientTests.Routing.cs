@@ -358,6 +358,68 @@ public sealed partial class ValkeyClusterClientTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ScriptPreparationExpiresBeforeDispatch(bool routed)
+    {
+        var token = TestContext.Current.CancellationToken;
+        FakeValkeyServer? seed = null;
+        await using var server = seed = FakeValkeyServer.Start(async session =>
+        {
+            await session.ExpectHandshakeAsync();
+            if (routed)
+            {
+                await session.ReadCommandAsync();
+                await session.SendAsync(ShardsTopology(seed!.Port));
+            }
+            Assert.Equal(["PING"], await session.ReadCommandAsync());
+            await session.SendAsync("+PONG\r\n");
+        });
+        var timeout = TimeSpan.FromMilliseconds(50);
+        var script = new ValkeyScript("return ARGV[1]");
+        ValkeyCommandTimeoutException error;
+        if (routed)
+        {
+            await using var cluster = await ValkeyClusterClient.ConnectAsync(Options(server.Port), token);
+            error = await Assert.ThrowsAsync<ValkeyCommandTimeoutException>(() =>
+                cluster.ExecuteScriptWithDeadlineAsync(script, new SlowArguments(), [], timeout, token)
+            );
+            Assert.Equal("PONG", await cluster.PingAsync(token));
+        }
+        else
+        {
+            await using var client = await ValkeyClient.ConnectAsync(server.ClientOptions(), token);
+            error = await Assert.ThrowsAsync<ValkeyCommandTimeoutException>(() =>
+                client.ExecuteScriptWithDeadlineAsync(script, [], new SlowArguments(), timeout, token)
+            );
+            Assert.Equal("PONG", await client.PingAsync(token));
+        }
+        Assert.Equal(timeout, error.Timeout);
+        Assert.Equal(ValkeyCommandDeliveryStatus.NotSent, error.DeliveryStatus);
+        await server.Session;
+    }
+
+    private sealed class SlowArguments : IReadOnlyList<ValkeyArgument>
+    {
+        public int Count => 1;
+        public ValkeyArgument this[int index]
+        {
+            get
+            {
+                Thread.Sleep(100);
+                return "x";
+            }
+        }
+
+        public IEnumerator<ValkeyArgument> GetEnumerator()
+        {
+            yield return this[0];
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task CancellationWhileAcquiringRedirectTargetPreservesDelivery(bool pipeline)

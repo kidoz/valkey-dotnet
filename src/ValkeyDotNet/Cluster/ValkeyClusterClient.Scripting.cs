@@ -17,13 +17,13 @@ public sealed partial class ValkeyClusterClient
         IReadOnlyList<ValkeyArgument> arguments,
         TimeSpan timeout,
         CancellationToken cancellationToken = default
-    ) => ExecuteRoutedScriptAsync(script, keys, arguments, timeout, cancellationToken);
+    ) => ExecuteRoutedScriptAsync(script, keys, arguments, new OperationDeadline(timeout), cancellationToken);
 
     private Task<RespValue> ExecuteRoutedScriptAsync(
         ValkeyScript script,
         IReadOnlyList<ValkeyArgument> keys,
         IReadOnlyList<ValkeyArgument> arguments,
-        TimeSpan? timeout,
+        OperationDeadline deadline,
         CancellationToken cancellationToken
     )
     {
@@ -33,6 +33,8 @@ public sealed partial class ValkeyClusterClient
         {
             throw new ArgumentException("A cluster script requires at least one routing key.", nameof(keys));
         }
+
+        cancellationToken.ThrowIfCancellationRequested();
         var keySnapshot = keys.ToArray();
         var slot = GetHashSlot(keySnapshot[0].Bytes.Span);
         foreach (var key in keySnapshot)
@@ -42,8 +44,13 @@ public sealed partial class ValkeyClusterClient
                 throw new ArgumentException("All script keys must share a cluster hash slot.", nameof(keys));
             }
         }
-        var command = script.CreateCommand(keySnapshot, arguments, useHash: true);
-        var deadline = timeout is { } budget ? new OperationDeadline(budget) : default;
-        return ExecuteCoreAsync(keySnapshot[0], command, deadline, cancellationToken, script);
+
+        return ExecuteCoreAsync(
+            keySnapshot[0],
+            script.CreateCommand(keySnapshot, arguments, useHash: true),
+            deadline,
+            cancellationToken,
+            script
+        );
     }
 }
