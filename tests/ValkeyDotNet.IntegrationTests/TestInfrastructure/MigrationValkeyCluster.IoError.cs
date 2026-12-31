@@ -160,10 +160,7 @@ internal sealed partial class MigrationValkeyCluster
         // An unpause acknowledgement alone cannot exclude a delayed buffered restore.
         for (var sample = 0; sample < 3; sample++)
         {
-            var replies = await target.ExecutePipelineAsync(
-                [new ValkeyCommand("ASKING"), new ValkeyCommand("GET", key)],
-                bounded
-            );
+            var replies = await target.SendAskingPairAsync(new ValkeyCommand("GET", key), default, bounded);
             Assert.Equal("OK", replies[0].AsString());
             Assert.True(replies[1].IsNull);
             Assert.Equal(

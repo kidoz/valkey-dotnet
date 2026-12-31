@@ -198,19 +198,19 @@ public sealed partial class ValkeyClient : IAsyncDisposable
             : await SendMultiplexedAsync(payloads, deadline, cancellationToken).ConfigureAwait(false);
     }
 
+    internal Task<IReadOnlyList<RespValue>> SendAskingPairAsync(
+        ValkeyCommand command,
+        OperationDeadline deadline,
+        CancellationToken cancellationToken
+    ) => ExecuteBatchAsync([new ValkeyCommand("ASKING"), command], deadline, asking: true, cancellationToken);
+
     internal async Task<RespValue> SendAskingCommandAsync(
         ValkeyCommand command,
         OperationDeadline deadline,
         CancellationToken cancellationToken
     )
     {
-        var replies = await ExecuteBatchAsync(
-                [new ValkeyCommand("ASKING"), command],
-                deadline,
-                asking: true,
-                cancellationToken
-            )
-            .ConfigureAwait(false);
+        var replies = await SendAskingPairAsync(command, deadline, cancellationToken).ConfigureAwait(false);
         var response = replies[1];
         if (
             replies[0].Type is RespType.SimpleError or RespType.BlobError

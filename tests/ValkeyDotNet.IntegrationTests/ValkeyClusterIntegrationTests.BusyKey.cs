@@ -224,7 +224,7 @@ public sealed partial class ValkeyClusterIntegrationTests
         CancellationToken token
     )
     {
-        var replies = await target.ExecutePipelineAsync([new ValkeyCommand("ASKING"), command], token);
+        var replies = await target.SendAskingPairAsync(command, default, token);
         Assert.Equal(2, replies.Count);
         Assert.Equal("OK", replies[0].AsString());
         replies[1].ThrowIfError();

@@ -98,10 +98,7 @@ public sealed partial class ValkeyClusterIntegrationTests
             value,
             (await commands.ExecuteAsync(retainedKey, new ValkeyCommand("GET", retainedKey), token)).AsBytes().ToArray()
         );
-        var accepted = await target.ExecutePipelineAsync(
-            [new ValkeyCommand("ASKING"), new ValkeyCommand("GET", redirectedKey)],
-            token
-        );
+        var accepted = await target.SendAskingPairAsync(new ValkeyCommand("GET", redirectedKey), default, token);
         Assert.Equal("OK", accepted[0].AsString());
         Assert.Equal(value, accepted[1].AsBytes().ToArray());
         Assert.Equal(
