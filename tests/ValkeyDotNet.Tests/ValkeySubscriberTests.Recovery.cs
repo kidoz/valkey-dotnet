@@ -13,36 +13,33 @@ public sealed partial class ValkeySubscriberTests
         byte[] channel = [0, 255, 13, 10];
         byte[] pattern = [0, 255, (byte)'*'];
         var disconnect = Signal();
-        await using var server = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        await using var server = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            await session.ExpectHandshakeAsync(Hello(protocol));
+            var direct = await session.ReadBinaryCommandAsync();
+            Assert.Equal(channel, direct[1]);
+            await session.SendRawAsync(Ack(protocol, "subscribe", channel, 1));
+            if (index == 1)
             {
-                await session.ExpectHandshakeAsync(Hello(protocol));
-                var direct = await session.ReadBinaryCommandAsync();
-                Assert.Equal(channel, direct[1]);
-                await session.SendRawAsync(Ack(protocol, "subscribe", channel, 1));
-                if (index == 1)
-                {
-                    // Delivery may interleave with restoration of the remaining registrations.
-                    await session.SendRawAsync(Frame(protocol, "message", channel, new byte[] { 255, 0 }));
-                }
-                var matched = await session.ReadBinaryCommandAsync();
-                Assert.Equal(pattern, matched[1]);
-                await session.SendRawAsync(Ack(protocol, "psubscribe", pattern, 2));
-                if (index == 0)
-                {
-                    await disconnect.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
-                    session.Close();
-                    return;
-                }
-                await session.SendRawAsync(Frame(protocol, "pmessage", pattern, channel, "pattern"));
-                Assert.Equal("UNSUBSCRIBE", (await session.ReadCommandAsync())[0]);
-                await session.SendRawAsync(Ack(protocol, "unsubscribe", channel, 1));
-                Assert.Equal("PUNSUBSCRIBE", (await session.ReadCommandAsync())[0]);
-                await session.SendRawAsync(Ack(protocol, "punsubscribe", pattern, 0));
-                await session.ReadCommandAsync();
+                // Delivery may interleave with restoration of the remaining registrations.
+                await session.SendRawAsync(Frame(protocol, "message", channel, new byte[] { 255, 0 }));
             }
-        );
+            var matched = await session.ReadBinaryCommandAsync();
+            Assert.Equal(pattern, matched[1]);
+            await session.SendRawAsync(Ack(protocol, "psubscribe", pattern, 2));
+            if (index == 0)
+            {
+                await disconnect.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
+                session.Close();
+                return;
+            }
+            await session.SendRawAsync(Frame(protocol, "pmessage", pattern, channel, "pattern"));
+            Assert.Equal("UNSUBSCRIBE", (await session.ReadCommandAsync())[0]);
+            await session.SendRawAsync(Ack(protocol, "unsubscribe", channel, 1));
+            Assert.Equal("PUNSUBSCRIBE", (await session.ReadCommandAsync())[0]);
+            await session.SendRawAsync(Ack(protocol, "punsubscribe", pattern, 0));
+            await session.ReadCommandAsync();
+        });
         await using var subscriber = await ConnectRecoveringAsync(server, protocol);
         var first = await subscriber.SubscribeAsync(channel, TestToken);
         var duplicate = await subscriber.SubscribeAsync(channel, TestToken);
@@ -76,49 +73,46 @@ public sealed partial class ValkeySubscriberTests
         var pause = Signal();
         var resume = Signal();
         var protocol = ValkeyProtocol.Resp3;
-        await using var server = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        await using var server = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            if (index == 0)
             {
-                if (index == 0)
-                {
-                    await session.ExpectHandshakeAsync();
-                    await session.ReadCommandAsync();
-                    await session.SendRawAsync(Ack(protocol, "subscribe", "remove", 1));
-                    await session.ReadCommandAsync();
-                    await session.SendRawAsync(Ack(protocol, "subscribe", "keep", 2));
-                    await disconnect.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
-                    session.Close();
-                    return;
-                }
-                Assert.Equal("HELLO", (await session.ReadCommandAsync())[0]);
-                if (inFlight)
-                {
-                    await session.SendAsync(Hello(protocol));
-                    Assert.Equal(["SUBSCRIBE", "remove"], await session.ReadCommandAsync());
-                }
-                pause.SetResult();
-                await resume.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
-                if (inFlight)
-                {
-                    await session.SendRawAsync(Ack(protocol, "subscribe", "remove", 1));
-                    await session.SendRawAsync(Frame(protocol, "message", "remove", "discard"));
-                }
-                else
-                {
-                    await session.SendAsync(Hello(protocol));
-                }
-                Assert.Equal(["SUBSCRIBE", "keep"], await session.ReadCommandAsync());
-                await session.SendRawAsync(Ack(protocol, "subscribe", "keep", inFlight ? 2 : 1));
-                if (inFlight)
-                {
-                    Assert.Equal(["UNSUBSCRIBE", "remove"], await session.ReadCommandAsync());
-                    await session.SendRawAsync(Ack(protocol, "unsubscribe", "remove", 1));
-                }
-                await session.SendRawAsync(Frame(protocol, "message", "keep", "restored"));
+                await session.ExpectHandshakeAsync();
                 await session.ReadCommandAsync();
+                await session.SendRawAsync(Ack(protocol, "subscribe", "remove", 1));
+                await session.ReadCommandAsync();
+                await session.SendRawAsync(Ack(protocol, "subscribe", "keep", 2));
+                await disconnect.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
+                session.Close();
+                return;
             }
-        );
+            Assert.Equal("HELLO", (await session.ReadCommandAsync())[0]);
+            if (inFlight)
+            {
+                await session.SendAsync(Hello(protocol));
+                Assert.Equal(["SUBSCRIBE", "remove"], await session.ReadCommandAsync());
+            }
+            pause.SetResult();
+            await resume.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
+            if (inFlight)
+            {
+                await session.SendRawAsync(Ack(protocol, "subscribe", "remove", 1));
+                await session.SendRawAsync(Frame(protocol, "message", "remove", "discard"));
+            }
+            else
+            {
+                await session.SendAsync(Hello(protocol));
+            }
+            Assert.Equal(["SUBSCRIBE", "keep"], await session.ReadCommandAsync());
+            await session.SendRawAsync(Ack(protocol, "subscribe", "keep", inFlight ? 2 : 1));
+            if (inFlight)
+            {
+                Assert.Equal(["UNSUBSCRIBE", "remove"], await session.ReadCommandAsync());
+                await session.SendRawAsync(Ack(protocol, "unsubscribe", "remove", 1));
+            }
+            await session.SendRawAsync(Frame(protocol, "message", "keep", "restored"));
+            await session.ReadCommandAsync();
+        });
         await using var subscriber = await ConnectRecoveringAsync(server, protocol);
         var removed = await subscriber.SubscribeAsync("remove", TestToken);
         var kept = await subscriber.SubscribeAsync("keep", TestToken);
@@ -145,23 +139,20 @@ public sealed partial class ValkeySubscriberTests
     [InlineData(ValkeyProtocol.Resp3)]
     public async Task DisconnectBeforeConfirmationDoesNotReplayThePendingSubscribe(ValkeyProtocol protocol)
     {
-        await using var server = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        await using var server = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            await session.ExpectHandshakeAsync(Hello(protocol));
+            Assert.Equal(["SUBSCRIBE", "confirmed"], await session.ReadCommandAsync());
+            await session.SendRawAsync(Ack(protocol, "subscribe", "confirmed", 1));
+            if (index == 0)
             {
-                await session.ExpectHandshakeAsync(Hello(protocol));
-                Assert.Equal(["SUBSCRIBE", "confirmed"], await session.ReadCommandAsync());
-                await session.SendRawAsync(Ack(protocol, "subscribe", "confirmed", 1));
-                if (index == 0)
-                {
-                    Assert.Equal(["SUBSCRIBE", "unconfirmed"], await session.ReadCommandAsync());
-                    session.Close();
-                    return;
-                }
-                // A duplicate local handle after recovery must not result in another wire command.
-                await session.ReadCommandAsync();
+                Assert.Equal(["SUBSCRIBE", "unconfirmed"], await session.ReadCommandAsync());
+                session.Close();
+                return;
             }
-        );
+            // A duplicate local handle after recovery must not result in another wire command.
+            await session.ReadCommandAsync();
+        });
         await using var subscriber = await ConnectRecoveringAsync(server, protocol);
         await subscriber.SubscribeAsync("confirmed", TestToken);
         var error = await Assert.ThrowsAsync<ValkeyConnectionException>(() =>
@@ -182,27 +173,24 @@ public sealed partial class ValkeySubscriberTests
     public async Task RejectedOrMalformedRestorationIsTerminalWithoutAnotherAttempt(string rejection, bool handshake)
     {
         var disconnect = Signal();
-        await using var server = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        await using var server = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            await session.ExpectHandshakeAsync(index == 1 && handshake ? rejection : Hello(ValkeyProtocol.Resp3));
+            if (index == 1 && handshake)
             {
-                await session.ExpectHandshakeAsync(index == 1 && handshake ? rejection : Hello(ValkeyProtocol.Resp3));
-                if (index == 1 && handshake)
-                {
-                    return;
-                }
-                await session.ReadCommandAsync();
-                if (index == 1)
-                {
-                    await session.SendAsync(rejection);
-                    await session.ReadCommandAsync();
-                    return;
-                }
-                await session.SendRawAsync(Ack(ValkeyProtocol.Resp3, "subscribe", "x", 1));
-                await disconnect.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
-                session.Close();
+                return;
             }
-        );
+            await session.ReadCommandAsync();
+            if (index == 1)
+            {
+                await session.SendAsync(rejection);
+                await session.ReadCommandAsync();
+                return;
+            }
+            await session.SendRawAsync(Ack(ValkeyProtocol.Resp3, "subscribe", "x", 1));
+            await disconnect.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
+            session.Close();
+        });
         await using var subscriber = await ConnectRecoveringAsync(server, ValkeyProtocol.Resp3);
         var handle = await subscriber.SubscribeAsync("x", TestToken);
         disconnect.SetResult();
@@ -220,23 +208,20 @@ public sealed partial class ValkeySubscriberTests
     public async Task RestorationRetriesAreBoundedAndEveryAttemptUsesAnEmptyServerSubscriptionSet()
     {
         var disconnect = Signal();
-        await using var server = FakeValkeyServer.StartMany(
-            4,
-            async (index, session) =>
+        await using var server = FakeValkeyServer.StartMany(4, async (index, session) =>
+        {
+            await session.ExpectHandshakeAsync();
+            Assert.Equal(["SUBSCRIBE", "x"], await session.ReadCommandAsync());
+            await session.SendRawAsync(Ack(ValkeyProtocol.Resp3, "subscribe", "x", 1));
+            Assert.Equal(["PSUBSCRIBE", "y*"], await session.ReadCommandAsync());
+            if (index == 0)
             {
-                await session.ExpectHandshakeAsync();
-                Assert.Equal(["SUBSCRIBE", "x"], await session.ReadCommandAsync());
-                await session.SendRawAsync(Ack(ValkeyProtocol.Resp3, "subscribe", "x", 1));
-                Assert.Equal(["PSUBSCRIBE", "y*"], await session.ReadCommandAsync());
-                if (index == 0)
-                {
-                    await session.SendRawAsync(Ack(ValkeyProtocol.Resp3, "psubscribe", "y*", 2));
-                    await disconnect.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
-                }
-                // Later candidates fail midway through restoration. No old ACK count may survive.
-                session.Close();
+                await session.SendRawAsync(Ack(ValkeyProtocol.Resp3, "psubscribe", "y*", 2));
+                await disconnect.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
             }
-        );
+            // Later candidates fail midway through restoration. No old ACK count may survive.
+            session.Close();
+        });
         await using var subscriber = await ConnectRecoveringAsync(server, ValkeyProtocol.Resp3);
         await subscriber.SubscribeAsync("x", TestToken);
         await subscriber.SubscribePatternAsync("y*", TestToken);
@@ -254,25 +239,22 @@ public sealed partial class ValkeySubscriberTests
     {
         var disconnect = Signal();
         var restoring = Signal();
-        await using var server = FakeValkeyServer.StartMany(
-            duringAcknowledgement ? 2 : 1,
-            async (index, session) =>
+        await using var server = FakeValkeyServer.StartMany(duringAcknowledgement ? 2 : 1, async (index, session) =>
+        {
+            await session.ExpectHandshakeAsync();
+            await session.ReadCommandAsync();
+            if (index == 0)
             {
-                await session.ExpectHandshakeAsync();
-                await session.ReadCommandAsync();
-                if (index == 0)
-                {
-                    await session.SendRawAsync(Ack(ValkeyProtocol.Resp3, "subscribe", "x", 1));
-                    await disconnect.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
-                    session.Close();
-                }
-                else
-                {
-                    restoring.SetResult();
-                    await session.ReadCommandAsync();
-                }
+                await session.SendRawAsync(Ack(ValkeyProtocol.Resp3, "subscribe", "x", 1));
+                await disconnect.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
+                session.Close();
             }
-        );
+            else
+            {
+                restoring.SetResult();
+                await session.ReadCommandAsync();
+            }
+        });
         await using var subscriber = await ValkeySubscriber.ConnectAsync(
             new ValkeySubscriberOptions
             {
@@ -301,23 +283,20 @@ public sealed partial class ValkeySubscriberTests
     public async Task RecoveryBudgetBoundsAnUnresponsiveHandshake()
     {
         var disconnect = Signal();
-        await using var server = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        await using var server = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            if (index == 1)
             {
-                if (index == 1)
-                {
-                    await session.ReadCommandAsync();
-                    await session.ReadCommandAsync();
-                    return;
-                }
-                await session.ExpectHandshakeAsync();
                 await session.ReadCommandAsync();
-                await session.SendRawAsync(Ack(ValkeyProtocol.Resp3, "subscribe", "x", 1));
-                await disconnect.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
-                session.Close();
+                await session.ReadCommandAsync();
+                return;
             }
-        );
+            await session.ExpectHandshakeAsync();
+            await session.ReadCommandAsync();
+            await session.SendRawAsync(Ack(ValkeyProtocol.Resp3, "subscribe", "x", 1));
+            await disconnect.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
+            session.Close();
+        });
         await using var subscriber = await ValkeySubscriber.ConnectAsync(
             new ValkeySubscriberOptions
             {
@@ -423,25 +402,22 @@ public sealed partial class ValkeySubscriberTests
     {
         const int cycles = 12;
         var proceed = Enumerable.Range(0, cycles).Select(_ => Signal()).ToArray();
-        await using var server = FakeValkeyServer.StartMany(
-            cycles + 1,
-            async (index, session) =>
+        await using var server = FakeValkeyServer.StartMany(cycles + 1, async (index, session) =>
+        {
+            await session.ExpectHandshakeAsync(Hello(protocol));
+            Assert.Equal(["SUBSCRIBE", "x"], await session.ReadCommandAsync());
+            await session.SendRawAsync(Ack(protocol, "subscribe", "x", 1));
+            await session.SendRawAsync(Frame(protocol, "message", "x", index));
+            if (index < cycles)
             {
-                await session.ExpectHandshakeAsync(Hello(protocol));
-                Assert.Equal(["SUBSCRIBE", "x"], await session.ReadCommandAsync());
-                await session.SendRawAsync(Ack(protocol, "subscribe", "x", 1));
-                await session.SendRawAsync(Frame(protocol, "message", "x", index));
-                if (index < cycles)
-                {
-                    await proceed[index].Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
-                    session.Close();
-                }
-                else
-                {
-                    await session.ReadCommandAsync();
-                }
+                await proceed[index].Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
+                session.Close();
             }
-        );
+            else
+            {
+                await session.ReadCommandAsync();
+            }
+        });
         await using var subscriber = await ConnectRecoveringAsync(server, protocol);
         var handle = await subscriber.SubscribeAsync("x", TestToken);
         await using var messages = handle.ReadAllAsync(TestToken).GetAsyncEnumerator(TestToken);
@@ -495,25 +471,22 @@ public sealed partial class ValkeySubscriberTests
     public async Task ReplacementReadersRetainAllParsingBounds(string frame)
     {
         var disconnect = Signal();
-        await using var server = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        await using var server = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            await session.ExpectHandshakeAsync();
+            await session.ReadCommandAsync();
+            if (index == 0)
             {
-                await session.ExpectHandshakeAsync();
-                await session.ReadCommandAsync();
-                if (index == 0)
-                {
-                    await session.SendRawAsync(Ack(ValkeyProtocol.Resp3, "subscribe", "x", 1));
-                    await disconnect.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
-                    session.Close();
-                }
-                else
-                {
-                    await session.SendAsync(frame);
-                    await session.ReadCommandAsync();
-                }
+                await session.SendRawAsync(Ack(ValkeyProtocol.Resp3, "subscribe", "x", 1));
+                await disconnect.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
+                session.Close();
             }
-        );
+            else
+            {
+                await session.SendAsync(frame);
+                await session.ReadCommandAsync();
+            }
+        });
         await using var subscriber = await ValkeySubscriber.ConnectAsync(
             new ValkeySubscriberOptions
             {

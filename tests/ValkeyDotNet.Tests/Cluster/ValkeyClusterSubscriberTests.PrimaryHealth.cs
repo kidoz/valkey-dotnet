@@ -30,20 +30,17 @@ public sealed partial class ValkeyClusterSubscriberTests
             await session.SendRawAsync(Ack(protocol, "x"u8.ToArray()));
             await trigger.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
         });
-        await using var seed = FakeValkeyServer.StartMany(
-            3,
-            async (index, session) =>
-            {
-                await session.ExpectHandshakeAsync(Hello(protocol));
-                Assert.Equal(["CLUSTER", "SHARDS"], await session.ReadCommandAsync());
-                await session.SendAsync(
-                    index == 0
-                        ? Topology(origin.Port)
-                        : PrimaryHealthTopology(protocol, health, index == 2 ? target.Port : null)
-                );
-                await session.ReadCommandAsync();
-            }
-        );
+        await using var seed = FakeValkeyServer.StartMany(3, async (index, session) =>
+        {
+            await session.ExpectHandshakeAsync(Hello(protocol));
+            Assert.Equal(["CLUSTER", "SHARDS"], await session.ReadCommandAsync());
+            await session.SendAsync(
+                index == 0
+                    ? Topology(origin.Port)
+                    : PrimaryHealthTopology(protocol, health, index == 2 ? target.Port : null)
+            );
+            await session.ReadCommandAsync();
+        });
         await using var subscriber = await ValkeyClusterSubscriber.ConnectAsync(
             new ValkeyClusterSubscriberOptions
             {

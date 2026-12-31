@@ -199,9 +199,8 @@ public sealed class ValkeyClientIntegrationTests
             Assert.Equal(payload, patternMessages.Current.Payload.ToArray());
             Assert.Equal(pattern, patternMessages.Current.Pattern!.Value.ToArray());
             var clients = (await publisher.ExecuteAsync(new ValkeyCommand("CLIENT", "LIST"), token)).AsString()!;
-            var owned = Assert.Single(
-                clients.Split('\n', StringSplitOptions.RemoveEmptyEntries),
-                line => line.Split(' ').Contains("name=" + name, StringComparer.Ordinal)
+            var owned = Assert.Single(clients.Split('\n', StringSplitOptions.RemoveEmptyEntries), line =>
+                line.Split(' ').Contains("name=" + name, StringComparer.Ordinal)
             );
             var fields = owned.Split(' ');
             Assert.Contains("db=1", fields);
@@ -400,9 +399,8 @@ public sealed class ValkeyClientIntegrationTests
             Assert.NotEqual(previousRun, currentRun);
             previousRun = currentRun;
             var clients = (await owner.ExecuteAsync(new ValkeyCommand("CLIENT", "LIST"), token)).AsString()!;
-            Assert.Single(
-                clients.Split('\n', StringSplitOptions.RemoveEmptyEntries),
-                line => line.Split(' ').Contains("name=resilience-owner", StringComparer.Ordinal)
+            Assert.Single(clients.Split('\n', StringSplitOptions.RemoveEmptyEntries), line =>
+                line.Split(' ').Contains("name=resilience-owner", StringComparer.Ordinal)
             );
             metrics.RecordObservableInstruments();
             Assert.Equal(0, Interlocked.Read(ref activeOperations));

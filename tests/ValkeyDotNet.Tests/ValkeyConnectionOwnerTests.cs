@@ -105,46 +105,43 @@ public sealed class ValkeyConnectionOwnerTests
         var peakSessions = 0;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(30));
-        await using var server = FakeValkeyServer.StartMany(
-            cycles,
-            async (_, session) =>
+        await using var server = FakeValkeyServer.StartMany(cycles, async (_, session) =>
+        {
+            var active = Interlocked.Increment(ref activeSessions);
+            var peak = Volatile.Read(ref peakSessions);
+            while (active > peak)
             {
-                var active = Interlocked.Increment(ref activeSessions);
-                var peak = Volatile.Read(ref peakSessions);
-                while (active > peak)
+                var observed = Interlocked.CompareExchange(ref peakSessions, active, peak);
+                if (observed == peak)
                 {
-                    var observed = Interlocked.CompareExchange(ref peakSessions, active, peak);
-                    if (observed == peak)
-                    {
-                        break;
-                    }
+                    break;
+                }
 
-                    peak = observed;
-                }
-                try
+                peak = observed;
+            }
+            try
+            {
+                await session.ExpectHandshakeAsync(
+                    protocol == ValkeyProtocol.Resp2 ? FakeValkeyServer.HelloResp2 : FakeValkeyServer.HelloResp3
+                );
+                for (var i = 0; i < callers; i++)
                 {
-                    await session.ExpectHandshakeAsync(
-                        protocol == ValkeyProtocol.Resp2 ? FakeValkeyServer.HelloResp2 : FakeValkeyServer.HelloResp3
-                    );
-                    for (var i = 0; i < callers; i++)
-                    {
-                        var command = await session.ReadCommandAsync();
-                        Assert.Equal("ECHO", command[0]);
-                        await session.SendAsync($"+{command[1]}\r\n");
-                    }
-                    for (var i = 0; i < callers; i++)
-                    {
-                        Assert.Equal(["INCR", "ambiguous"], await session.ReadCommandAsync());
-                    }
+                    var command = await session.ReadCommandAsync();
+                    Assert.Equal("ECHO", command[0]);
+                    await session.SendAsync($"+{command[1]}\r\n");
                 }
-                finally
+                for (var i = 0; i < callers; i++)
                 {
-                    // End this server-side session before permitting a replacement to arrive.
-                    Interlocked.Decrement(ref activeSessions);
-                    session.Close();
+                    Assert.Equal(["INCR", "ambiguous"], await session.ReadCommandAsync());
                 }
             }
-        );
+            finally
+            {
+                // End this server-side session before permitting a replacement to arrive.
+                Interlocked.Decrement(ref activeSessions);
+                session.Close();
+            }
+        });
         await using var owner = new ValkeyConnectionOwner(
             new ValkeyConnectionOwnerOptions
             {
@@ -284,24 +281,21 @@ public sealed class ValkeyConnectionOwnerTests
     public async Task RecoveryDeadlineDoesNotEraseAnEarlierAmbiguousAttempt()
     {
         var reconnecting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var server = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        await using var server = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            if (index == 0)
             {
-                if (index == 0)
-                {
-                    await session.ExpectHandshakeAsync();
-                    await session.ReadCommandAsync();
-                    session.Close();
-                }
-                else
-                {
-                    await session.ReadCommandAsync();
-                    reconnecting.SetResult();
-                    await session.ReadCommandAsync();
-                }
+                await session.ExpectHandshakeAsync();
+                await session.ReadCommandAsync();
+                session.Close();
             }
-        );
+            else
+            {
+                await session.ReadCommandAsync();
+                reconnecting.SetResult();
+                await session.ReadCommandAsync();
+            }
+        });
         await using var owner = new ValkeyConnectionOwner(Options(server));
         var retry = owner.ExecuteRetryableWithDeadlineAsync(
             new ValkeyCommand("GET", "key"),
@@ -323,31 +317,28 @@ public sealed class ValkeyConnectionOwnerTests
     public async Task CancellationDoesNotReplayAndReplacementSupportsPipelinesAndScripts(bool deadline)
     {
         var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var server = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        await using var server = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            await session.ExpectHandshakeAsync();
+            if (index == 0)
             {
-                await session.ExpectHandshakeAsync();
-                if (index == 0)
-                {
-                    Assert.Equal(["GET", "canceled"], await session.ReadCommandAsync());
-                    received.SetResult();
-                    await session.ReadCommandAsync();
-                    return;
-                }
-                Assert.Equal(["PING"], await session.ReadCommandAsync());
-                Assert.Equal(["GET", "wrong-type"], await session.ReadCommandAsync());
-                await session.SendAsync("+PONG\r\n-WRONGTYPE wrong type\r\n");
-                for (var i = 0; i < 2; i++)
-                {
-                    Assert.Equal("EVALSHA", (await session.ReadCommandAsync())[0]);
-                    await session.SendAsync("-NOSCRIPT No matching script.\r\n");
-                }
-                Assert.Equal(["EVAL", "return ARGV[1]", "0", "value"], await session.ReadCommandAsync());
-                await session.SendAsync("+value\r\n");
+                Assert.Equal(["GET", "canceled"], await session.ReadCommandAsync());
+                received.SetResult();
                 await session.ReadCommandAsync();
+                return;
             }
-        );
+            Assert.Equal(["PING"], await session.ReadCommandAsync());
+            Assert.Equal(["GET", "wrong-type"], await session.ReadCommandAsync());
+            await session.SendAsync("+PONG\r\n-WRONGTYPE wrong type\r\n");
+            for (var i = 0; i < 2; i++)
+            {
+                Assert.Equal("EVALSHA", (await session.ReadCommandAsync())[0]);
+                await session.SendAsync("-NOSCRIPT No matching script.\r\n");
+            }
+            Assert.Equal(["EVAL", "return ARGV[1]", "0", "value"], await session.ReadCommandAsync());
+            await session.SendAsync("+value\r\n");
+            await session.ReadCommandAsync();
+        });
         await using var owner = new ValkeyConnectionOwner(Options(server));
         using var canceled = CancellationTokenSource.CreateLinkedTokenSource(TestToken);
         var operation = owner.ExecuteRetryableAsync(new ValkeyCommand("GET", "canceled"), canceled.Token);
@@ -457,27 +448,24 @@ public sealed class ValkeyConnectionOwnerTests
     [InlineData(ValkeyProtocol.Resp3)]
     public async Task FailedWritesAreNotReplayedAndReplacementReusesConnectionSettings(ValkeyProtocol protocol)
     {
-        await using var server = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        await using var server = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            var hello = await session.ExpectHandshakeAsync(
+                protocol == ValkeyProtocol.Resp2 ? FakeValkeyServer.HelloResp2 : FakeValkeyServer.HelloResp3
+            );
+            Assert.Equal(["HELLO", protocol == ValkeyProtocol.Resp2 ? "2" : "3", "SETNAME", "owner-tests"], hello);
+            Assert.Equal(["SELECT", "2"], await session.ReadCommandAsync());
+            await session.SendAsync("+OK\r\n");
+            if (index == 0)
             {
-                var hello = await session.ExpectHandshakeAsync(
-                    protocol == ValkeyProtocol.Resp2 ? FakeValkeyServer.HelloResp2 : FakeValkeyServer.HelloResp3
-                );
-                Assert.Equal(["HELLO", protocol == ValkeyProtocol.Resp2 ? "2" : "3", "SETNAME", "owner-tests"], hello);
-                Assert.Equal(["SELECT", "2"], await session.ReadCommandAsync());
-                await session.SendAsync("+OK\r\n");
-                if (index == 0)
-                {
-                    Assert.Equal(["INCR", "counter"], await session.ReadCommandAsync());
-                    session.Close();
-                    return;
-                }
-                Assert.Equal(["PING"], await session.ReadCommandAsync());
-                await session.SendAsync("+PONG\r\n");
-                await session.ReadCommandAsync();
+                Assert.Equal(["INCR", "counter"], await session.ReadCommandAsync());
+                session.Close();
+                return;
             }
-        );
+            Assert.Equal(["PING"], await session.ReadCommandAsync());
+            await session.SendAsync("+PONG\r\n");
+            await session.ReadCommandAsync();
+        });
         await using var owner = new ValkeyConnectionOwner(
             new ValkeyConnectionOwnerOptions
             {
@@ -510,23 +498,20 @@ public sealed class ValkeyConnectionOwnerTests
     [InlineData(true)]
     public async Task ExplicitRetryReplaysOnlyWithinItsLimit(bool recover)
     {
-        await using var server = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        await using var server = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            await session.ExpectHandshakeAsync();
+            Assert.Equal(["GET", "key"], await session.ReadCommandAsync());
+            if (recover && index == 1)
             {
-                await session.ExpectHandshakeAsync();
-                Assert.Equal(["GET", "key"], await session.ReadCommandAsync());
-                if (recover && index == 1)
-                {
-                    await session.SendAsync("+value\r\n");
-                    await session.ReadCommandAsync();
-                }
-                else
-                {
-                    session.Close();
-                }
+                await session.SendAsync("+value\r\n");
+                await session.ReadCommandAsync();
             }
-        );
+            else
+            {
+                session.Close();
+            }
+        });
         await using var owner = new ValkeyConnectionOwner(Options(server));
         var operation = owner.ExecuteRetryableWithDeadlineAsync(
             new ValkeyCommand("GET", "key"),
@@ -617,15 +602,12 @@ public sealed class ValkeyConnectionOwnerTests
     public async Task ConnectionAttemptsAreBoundedAndBackoffPersistsAcrossCycles()
     {
         var attempts = 0;
-        await using var server = FakeValkeyServer.StartMany(
-            6,
-            async (_, session) =>
-            {
-                Assert.Equal("HELLO", (await session.ReadCommandAsync())[0]);
-                Interlocked.Increment(ref attempts);
-                session.Close();
-            }
-        );
+        await using var server = FakeValkeyServer.StartMany(6, async (_, session) =>
+        {
+            Assert.Equal("HELLO", (await session.ReadCommandAsync())[0]);
+            Interlocked.Increment(ref attempts);
+            session.Close();
+        });
         await using var owner = new ValkeyConnectionOwner(
             new ValkeyConnectionOwnerOptions
             {
@@ -792,20 +774,17 @@ public sealed class ValkeyConnectionOwnerTests
     [InlineData("+unexpected\r\n")]
     public async Task RejectedReplacementHandshakePreservesEarlierDelivery(string rejection)
     {
-        await using var server = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        await using var server = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            if (index == 0)
             {
-                if (index == 0)
-                {
-                    await session.ExpectHandshakeAsync();
-                    Assert.Equal(["GET", "x"], await session.ReadCommandAsync());
-                    session.Close();
-                    return;
-                }
-                await session.ExpectHandshakeAsync(rejection);
+                await session.ExpectHandshakeAsync();
+                Assert.Equal(["GET", "x"], await session.ReadCommandAsync());
+                session.Close();
+                return;
             }
-        );
+            await session.ExpectHandshakeAsync(rejection);
+        });
         await using var owner = new ValkeyConnectionOwner(Options(server));
         var error = await Assert.ThrowsAsync<ValkeyConnectionException>(() =>
             owner.ExecuteRetryableAsync(new("GET", "x"), TestToken)

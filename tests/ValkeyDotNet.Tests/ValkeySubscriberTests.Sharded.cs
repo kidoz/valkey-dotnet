@@ -96,23 +96,20 @@ public sealed partial class ValkeySubscriberTests
     public async Task ShardReconnectRestoresOnlyTheSameEndpoint(ValkeyProtocol protocol)
     {
         var lose = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var server = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        await using var server = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            await session.ExpectHandshakeAsync(Hello(protocol));
+            Assert.Equal(["SSUBSCRIBE", "x"], await session.ReadCommandAsync());
+            await session.SendRawAsync(Ack(protocol, "ssubscribe", "x", 1));
+            if (index == 0)
             {
-                await session.ExpectHandshakeAsync(Hello(protocol));
-                Assert.Equal(["SSUBSCRIBE", "x"], await session.ReadCommandAsync());
-                await session.SendRawAsync(Ack(protocol, "ssubscribe", "x", 1));
-                if (index == 0)
-                {
-                    await lose.Task.WaitAsync(TestToken);
-                    session.Close();
-                    return;
-                }
-                await session.SendRawAsync(Frame(protocol, "smessage", "x", "restored"));
-                await session.ReadCommandAsync();
+                await lose.Task.WaitAsync(TestToken);
+                session.Close();
+                return;
             }
-        );
+            await session.SendRawAsync(Frame(protocol, "smessage", "x", "restored"));
+            await session.ReadCommandAsync();
+        });
         await using var subscriber = await ConnectShardAsync(server, protocol, reconnect: true);
         var subscription = await subscriber.SubscribeShardedAsync("x", TestToken);
         lose.SetResult();

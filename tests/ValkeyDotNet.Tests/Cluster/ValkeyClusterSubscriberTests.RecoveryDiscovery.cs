@@ -111,19 +111,16 @@ public sealed partial class ValkeyClusterSubscriberTests
             await session.SendRawAsync(Ack(ValkeyProtocol.Resp3, "x"u8.ToArray()));
             await trigger.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
         });
-        await using var seed = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        await using var seed = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            await session.ExpectHandshakeAsync();
+            await session.ReadCommandAsync();
+            if (index == 0)
             {
-                await session.ExpectHandshakeAsync();
-                await session.ReadCommandAsync();
-                if (index == 0)
-                {
-                    await session.SendAsync(Topology(origin.Port));
-                }
-                await session.ReadCommandAsync();
+                await session.SendAsync(Topology(origin.Port));
             }
-        );
+            await session.ReadCommandAsync();
+        });
         await using var subscriber = await ValkeyClusterSubscriber.ConnectAsync(
             new ValkeyClusterSubscriberOptions
             {
@@ -202,42 +199,36 @@ public sealed partial class ValkeyClusterSubscriberTests
             ]);
             await session.ReadCommandAsync();
         });
-        await using var origin = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        await using var origin = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            await session.ExpectHandshakeAsync();
+            var command = await session.ReadCommandAsync();
+            if (index == 0)
             {
-                await session.ExpectHandshakeAsync();
-                var command = await session.ReadCommandAsync();
-                if (index == 0)
-                {
-                    Assert.Equal(["SSUBSCRIBE", "x"], command);
-                    await session.SendRawAsync(Ack(ValkeyProtocol.Resp3, "x"u8.ToArray()));
-                    await trigger.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
-                    return;
-                }
-                Assert.Equal(["CLUSTER", "SHARDS"], command);
-                Interlocked.Increment(ref fallbackReads);
-                await session.SendAsync(Topology(target.Port));
+                Assert.Equal(["SSUBSCRIBE", "x"], command);
+                await session.SendRawAsync(Ack(ValkeyProtocol.Resp3, "x"u8.ToArray()));
+                await trigger.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
+                return;
+            }
+            Assert.Equal(["CLUSTER", "SHARDS"], command);
+            Interlocked.Increment(ref fallbackReads);
+            await session.SendAsync(Topology(target.Port));
+            await session.ReadCommandAsync();
+        });
+        await using var seed = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            await session.ExpectHandshakeAsync();
+            await session.ReadCommandAsync();
+            if (index == 0)
+            {
+                await session.SendAsync(Topology(origin.Port));
                 await session.ReadCommandAsync();
             }
-        );
-        await using var seed = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+            else if (stalled)
             {
-                await session.ExpectHandshakeAsync();
                 await session.ReadCommandAsync();
-                if (index == 0)
-                {
-                    await session.SendAsync(Topology(origin.Port));
-                    await session.ReadCommandAsync();
-                }
-                else if (stalled)
-                {
-                    await session.ReadCommandAsync();
-                }
             }
-        );
+        });
         await using var subscriber = await ValkeyClusterSubscriber.ConnectAsync(
             new ValkeyClusterSubscriberOptions
             {
@@ -299,28 +290,25 @@ public sealed partial class ValkeyClusterSubscriberTests
             await session.SendRawAsync(Ack(ValkeyProtocol.Resp3, "x"u8.ToArray()));
             await trigger.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
         });
-        await using var seed = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        await using var seed = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            if (index == 1 && failure == "handshake")
             {
-                if (index == 1 && failure == "handshake")
-                {
-                    await session.ReadCommandAsync();
-                    await session.SendAsync("-WRONGPASS private-payload\r\n");
-                }
-                else
-                {
-                    await session.ExpectHandshakeAsync();
-                    await session.ReadCommandAsync();
-                    await session.SendAsync(
-                        index == 0 ? Topology(origin.Port)
-                        : failure == "bounds" ? "*2147483647\r\n"
-                        : "-NOPERM private-payload\r\n"
-                    );
-                }
                 await session.ReadCommandAsync();
+                await session.SendAsync("-WRONGPASS private-payload\r\n");
             }
-        );
+            else
+            {
+                await session.ExpectHandshakeAsync();
+                await session.ReadCommandAsync();
+                await session.SendAsync(
+                    index == 0 ? Topology(origin.Port)
+                    : failure == "bounds" ? "*2147483647\r\n"
+                    : "-NOPERM private-payload\r\n"
+                );
+            }
+            await session.ReadCommandAsync();
+        });
         await using var subscriber = await ValkeyClusterSubscriber.ConnectAsync(RecoveryOptions(seed.Port), TestToken);
         await using var handle = await subscriber.SubscribeAsync("x", TestToken);
         trigger.SetResult();
@@ -370,16 +358,13 @@ public sealed partial class ValkeyClusterSubscriberTests
         }
         await using var first = FakeValkeyServer.StartMany(2, (index, session) => ServeAsync(index * 2, session));
         await using var second = FakeValkeyServer.StartMany(2, (index, session) => ServeAsync(index * 2 + 1, session));
-        await using var seed = FakeValkeyServer.StartMany(
-            4,
-            async (index, session) =>
-            {
-                await session.ExpectHandshakeAsync(Hello(protocol));
-                await session.ReadCommandAsync();
-                await session.SendAsync(Topology(index % 2 == 0 ? first.Port : second.Port));
-                await session.ReadCommandAsync();
-            }
-        );
+        await using var seed = FakeValkeyServer.StartMany(4, async (index, session) =>
+        {
+            await session.ExpectHandshakeAsync(Hello(protocol));
+            await session.ReadCommandAsync();
+            await session.SendAsync(Topology(index % 2 == 0 ? first.Port : second.Port));
+            await session.ReadCommandAsync();
+        });
         await using var subscriber = await ValkeyClusterSubscriber.ConnectAsync(
             new ValkeyClusterSubscriberOptions
             {

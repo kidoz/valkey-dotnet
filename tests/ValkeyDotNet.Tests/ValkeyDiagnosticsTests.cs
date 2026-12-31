@@ -93,38 +93,26 @@ public sealed class ValkeyDiagnosticsTests
         Assert.Equal(5, capture.Activities.Count);
         Assert.All(capture.Activities, activity => Assert.Equal(parent.Id, activity.ParentId));
         Assert.Equal(2, capture.Activities.Count(activity => activity.Status == ActivityStatusCode.Error));
-        Assert.All(
-            capture.Activities,
-            activity =>
+        Assert.All(capture.Activities, activity =>
+        {
+            Assert.Equal("valkey", activity.GetTagItem("db.system.name"));
+            Assert.Null(activity.StatusDescription);
+            Assert.Empty(activity.Events);
+            Assert.All(activity.TagObjects, tag => Assert.Contains(tag.Key, ActivityTags));
+        });
+        Assert.All(capture.Measurements, measurement =>
+        {
+            Assert.All(measurement.Tags, tag =>
             {
-                Assert.Equal("valkey", activity.GetTagItem("db.system.name"));
-                Assert.Null(activity.StatusDescription);
-                Assert.Empty(activity.Events);
-                Assert.All(activity.TagObjects, tag => Assert.Contains(tag.Key, ActivityTags));
-            }
-        );
-        Assert.All(
-            capture.Measurements,
-            measurement =>
+                Assert.Contains(tag.Key, MetricTags);
+                Assert.Contains(tag.Value, new object[] { "connect", "command", "pipeline", "script", "server" });
+            });
+            if (measurement.Name.EndsWith(".duration", StringComparison.Ordinal))
             {
-                Assert.All(
-                    measurement.Tags,
-                    tag =>
-                    {
-                        Assert.Contains(tag.Key, MetricTags);
-                        Assert.Contains(
-                            tag.Value,
-                            new object[] { "connect", "command", "pipeline", "script", "server" }
-                        );
-                    }
-                );
-                if (measurement.Name.EndsWith(".duration", StringComparison.Ordinal))
-                {
-                    Assert.Equal("s", measurement.Unit);
-                    Assert.True(measurement.Value >= 0);
-                }
+                Assert.Equal("s", measurement.Unit);
+                Assert.True(measurement.Value >= 0);
             }
-        );
+        });
         capture.Collect();
         Assert.Equal(0, capture.LatestActive());
     }
@@ -133,23 +121,20 @@ public sealed class ValkeyDiagnosticsTests
     public async Task RecoveryCountsAttemptsAndReconnectsButNotDuplicateLogicalOperations()
     {
         using var capture = new Capture();
-        await using var server = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        await using var server = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            await session.ExpectHandshakeAsync();
+            await session.ReadCommandAsync();
+            if (index == 0)
             {
-                await session.ExpectHandshakeAsync();
-                await session.ReadCommandAsync();
-                if (index == 0)
-                {
-                    session.Close();
-                }
-                else
-                {
-                    await session.SendAsync("+value\r\n");
-                    await session.ReadCommandAsync();
-                }
+                session.Close();
             }
-        );
+            else
+            {
+                await session.SendAsync("+value\r\n");
+                await session.ReadCommandAsync();
+            }
+        });
         await using var owner = EnabledOwner(server);
         Assert.Equal(
             "value",

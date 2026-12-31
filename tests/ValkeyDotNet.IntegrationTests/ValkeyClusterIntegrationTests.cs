@@ -144,13 +144,11 @@ public sealed partial class ValkeyClusterIntegrationTests
                         )
                 );
                 Assert.All(results, result => Assert.Equal(owner, result.AsArray()[1].AsBytes().ToArray()));
-                Assert.All(
-                    results,
-                    result =>
-                        Assert.Equal(
-                            "value-" + Array.IndexOf(keys, key).ToString(CultureInfo.InvariantCulture),
-                            result.AsArray()[0].AsString()
-                        )
+                Assert.All(results, result =>
+                    Assert.Equal(
+                        "value-" + Array.IndexOf(keys, key).ToString(CultureInfo.InvariantCulture),
+                        result.AsArray()[0].AsString()
+                    )
                 );
             }
 

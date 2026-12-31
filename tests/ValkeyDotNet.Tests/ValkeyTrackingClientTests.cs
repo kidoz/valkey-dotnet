@@ -166,31 +166,25 @@ public sealed class ValkeyTrackingClientTests
     [Fact]
     public async Task RestoresTrackingAndSessionSettingsWithoutReplayingFailedWrite()
     {
-        await using var server = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        await using var server = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            Assert.Equal(["HELLO", "3", "SETNAME", "tracked"], await session.ExpectHandshakeAsync());
+            Assert.Equal(["SELECT", "1"], await session.ReadCommandAsync());
+            await session.SendAsync("+OK\r\n");
+            Assert.Equal(["CLIENT", "TRACKING", "ON", "BCAST", "PREFIX", "item:"], await session.ReadCommandAsync());
+            await session.SendAsync("+OK\r\n");
+            Assert.Equal(
+                index == 0 ? (string[])["INCR", "ambiguous"] : ["GET", "item:1"],
+                await session.ReadCommandAsync()
+            );
+            if (index == 0)
             {
-                Assert.Equal(["HELLO", "3", "SETNAME", "tracked"], await session.ExpectHandshakeAsync());
-                Assert.Equal(["SELECT", "1"], await session.ReadCommandAsync());
-                await session.SendAsync("+OK\r\n");
-                Assert.Equal(
-                    ["CLIENT", "TRACKING", "ON", "BCAST", "PREFIX", "item:"],
-                    await session.ReadCommandAsync()
-                );
-                await session.SendAsync("+OK\r\n");
-                Assert.Equal(
-                    index == 0 ? (string[])["INCR", "ambiguous"] : ["GET", "item:1"],
-                    await session.ReadCommandAsync()
-                );
-                if (index == 0)
-                {
-                    session.Close();
-                    return;
-                }
-                await session.SendAsync(">2\r\n+invalidate\r\n*1\r\n$6\r\nitem:1\r\n$1\r\nv\r\n");
-                await session.ReadCommandAsync();
+                session.Close();
+                return;
             }
-        );
+            await session.SendAsync(">2\r\n+invalidate\r\n*1\r\n$6\r\nitem:1\r\n$1\r\nv\r\n");
+            await session.ReadCommandAsync();
+        });
         await using var client = new ValkeyTrackingClient(
             new ValkeyConnectionOwnerOptions
             {
@@ -319,21 +313,18 @@ public sealed class ValkeyTrackingClientTests
     [InlineData(">2\r\n+invalidate\r\n*1\r\n*1\r\n*1\r\n")]
     public async Task ReplacementTrackingRetainsParserBounds(string frame)
     {
-        await using var server = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        await using var server = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            await EnableAsync(session);
+            await session.ReadCommandAsync();
+            if (index == 0)
             {
-                await EnableAsync(session);
-                await session.ReadCommandAsync();
-                if (index == 0)
-                {
-                    session.Close();
-                    return;
-                }
-                await session.SendAsync(frame);
-                await session.ReadCommandAsync();
+                session.Close();
+                return;
             }
-        );
+            await session.SendAsync(frame);
+            await session.ReadCommandAsync();
+        });
         await using var client = new ValkeyTrackingClient(
             new ValkeyConnectionOwnerOptions
             {

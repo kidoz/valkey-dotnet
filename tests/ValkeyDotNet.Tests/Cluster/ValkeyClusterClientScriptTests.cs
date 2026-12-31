@@ -86,27 +86,24 @@ public sealed class ValkeyClusterClientScriptTests
     public async Task ReplacementNodeStartsFreshAndDoesNotReplayTheFailedInvocation()
     {
         var script = new ValkeyScript("return ARGV[1]");
-        await using var target = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        await using var target = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            await session.ExpectHandshakeAsync();
+            for (var attempt = 0; attempt < 2; attempt++)
             {
-                await session.ExpectHandshakeAsync();
-                for (var attempt = 0; attempt < 2; attempt++)
-                {
-                    Assert.Equal("EVALSHA", (await session.ReadCommandAsync())[0]);
-                    await session.SendAsync("-NOSCRIPT No matching script.\r\n");
-                }
-                Assert.Equal("EVAL", (await session.ReadCommandAsync())[0]);
-                if (index == 0)
-                {
-                    session.Close();
-                }
-                else
-                {
-                    await session.SendAsync("+fresh\r\n");
-                }
+                Assert.Equal("EVALSHA", (await session.ReadCommandAsync())[0]);
+                await session.SendAsync("-NOSCRIPT No matching script.\r\n");
             }
-        );
+            Assert.Equal("EVAL", (await session.ReadCommandAsync())[0]);
+            if (index == 0)
+            {
+                session.Close();
+            }
+            else
+            {
+                await session.SendAsync("+fresh\r\n");
+            }
+        });
         await using var seed = FakeValkeyServer.Start(async session =>
         {
             await session.ExpectHandshakeAsync();

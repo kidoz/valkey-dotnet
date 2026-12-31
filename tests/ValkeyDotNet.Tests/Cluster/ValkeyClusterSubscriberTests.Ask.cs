@@ -11,33 +11,27 @@ public sealed partial class ValkeyClusterSubscriberTests
     {
         byte[] channel = [123, 120, 125, 0, 255, 13, 10];
         var slot = ValkeyClusterClient.GetHashSlot(channel);
-        await using var importing = FakeValkeyServer.StartMany(
-            2,
-            async (_, session) =>
-            {
-                var hello = await session.ExpectHandshakeAsync(Hello(protocol));
-                Assert.Contains("ask-client", hello);
-                Assert.Equal(["ASKING"], await session.ReadCommandAsync());
-                await session.SendAsync("+OK\r\n");
-                var command = await session.ReadBinaryCommandAsync();
-                Assert.Equal("SSUBSCRIBE"u8.ToArray(), command[0]);
-                Assert.Equal(channel, command[1]);
-                await session.SendRawAsync([.. Ack(protocol, channel), .. Message(protocol, channel)]);
-                Assert.Equal("SUNSUBSCRIBE", (await session.ReadCommandAsync())[0]);
-                await session.SendRawAsync(Ack(protocol, channel, "sunsubscribe", 0));
-                await session.ReadCommandAsync();
-            }
-        );
-        await using var origin = FakeValkeyServer.StartMany(
-            2,
-            async (_, session) =>
-            {
-                await session.ExpectHandshakeAsync(Hello(protocol));
-                Assert.Equal("SSUBSCRIBE", (await session.ReadCommandAsync())[0]);
-                await session.SendAsync($"-ASK {slot} importing.invalid:{importing.Port}\r\n");
-                await session.ReadCommandAsync();
-            }
-        );
+        await using var importing = FakeValkeyServer.StartMany(2, async (_, session) =>
+        {
+            var hello = await session.ExpectHandshakeAsync(Hello(protocol));
+            Assert.Contains("ask-client", hello);
+            Assert.Equal(["ASKING"], await session.ReadCommandAsync());
+            await session.SendAsync("+OK\r\n");
+            var command = await session.ReadBinaryCommandAsync();
+            Assert.Equal("SSUBSCRIBE"u8.ToArray(), command[0]);
+            Assert.Equal(channel, command[1]);
+            await session.SendRawAsync([.. Ack(protocol, channel), .. Message(protocol, channel)]);
+            Assert.Equal("SUNSUBSCRIBE", (await session.ReadCommandAsync())[0]);
+            await session.SendRawAsync(Ack(protocol, channel, "sunsubscribe", 0));
+            await session.ReadCommandAsync();
+        });
+        await using var origin = FakeValkeyServer.StartMany(2, async (_, session) =>
+        {
+            await session.ExpectHandshakeAsync(Hello(protocol));
+            Assert.Equal("SSUBSCRIBE", (await session.ReadCommandAsync())[0]);
+            await session.SendAsync($"-ASK {slot} importing.invalid:{importing.Port}\r\n");
+            await session.ReadCommandAsync();
+        });
         await using var seed = FakeValkeyServer.Start(async session =>
         {
             await session.ExpectHandshakeAsync(Hello(protocol));
@@ -158,21 +152,18 @@ public sealed partial class ValkeyClusterSubscriberTests
     public async Task AskRedirectLoopUsesTheSharedRedirectBound()
     {
         var port = 0;
-        await using var origin = FakeValkeyServer.StartMany(
-            3,
-            async (attempt, session) =>
+        await using var origin = FakeValkeyServer.StartMany(3, async (attempt, session) =>
+        {
+            await session.ExpectHandshakeAsync();
+            if (attempt != 0)
             {
-                await session.ExpectHandshakeAsync();
-                if (attempt != 0)
-                {
-                    Assert.Equal(["ASKING"], await session.ReadCommandAsync());
-                    await session.SendAsync("+OK\r\n");
-                }
-                Assert.Equal(["SSUBSCRIBE", "x"], await session.ReadCommandAsync());
-                await session.SendAsync($"-ASK 16287 127.0.0.1:{port}\r\n");
-                await session.ReadCommandAsync();
+                Assert.Equal(["ASKING"], await session.ReadCommandAsync());
+                await session.SendAsync("+OK\r\n");
             }
-        );
+            Assert.Equal(["SSUBSCRIBE", "x"], await session.ReadCommandAsync());
+            await session.SendAsync($"-ASK 16287 127.0.0.1:{port}\r\n");
+            await session.ReadCommandAsync();
+        });
         port = origin.Port;
         await using var seed = StartSeed(port);
         await using var subscriber = await ValkeyClusterSubscriber.ConnectAsync(
@@ -281,27 +272,24 @@ public sealed partial class ValkeyClusterSubscriberTests
     public async Task SameEndpointRecoveryRepeatsAskingBeforeRestoring(ValkeyProtocol protocol)
     {
         var disconnect = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var importing = FakeValkeyServer.StartMany(
-            2,
-            async (attempt, session) =>
+        await using var importing = FakeValkeyServer.StartMany(2, async (attempt, session) =>
+        {
+            await session.ExpectHandshakeAsync(Hello(protocol));
+            Assert.Equal(["ASKING"], await session.ReadCommandAsync());
+            await session.SendAsync("+OK\r\n");
+            Assert.Equal(["SSUBSCRIBE", "x"], await session.ReadCommandAsync());
+            await session.SendRawAsync(Ack(protocol, "x"u8.ToArray()));
+            if (attempt == 0)
             {
-                await session.ExpectHandshakeAsync(Hello(protocol));
-                Assert.Equal(["ASKING"], await session.ReadCommandAsync());
-                await session.SendAsync("+OK\r\n");
-                Assert.Equal(["SSUBSCRIBE", "x"], await session.ReadCommandAsync());
-                await session.SendRawAsync(Ack(protocol, "x"u8.ToArray()));
-                if (attempt == 0)
-                {
-                    await disconnect.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
-                    session.Close();
-                }
-                else
-                {
-                    await session.SendRawAsync(Message(protocol, "x"u8.ToArray()));
-                    await session.ReadCommandAsync();
-                }
+                await disconnect.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
+                session.Close();
             }
-        );
+            else
+            {
+                await session.SendRawAsync(Message(protocol, "x"u8.ToArray()));
+                await session.ReadCommandAsync();
+            }
+        });
         await using var origin = FakeValkeyServer.Start(async session =>
         {
             await session.ExpectHandshakeAsync(Hello(protocol));

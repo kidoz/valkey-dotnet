@@ -93,30 +93,27 @@ public sealed partial class ValkeyClusterClientTests
         const string key = "cluster-stalled-reply";
         var firstCommandWritten = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var firstConnectionRetired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var primary = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        await using var primary = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            await session.ExpectHandshakeAsync();
+            Assert.Equal(["GET", key], await session.ReadCommandAsync());
+            if (index == 0)
             {
-                await session.ExpectHandshakeAsync();
-                Assert.Equal(["GET", key], await session.ReadCommandAsync());
-                if (index == 0)
+                firstCommandWritten.SetResult();
+                try
                 {
-                    firstCommandWritten.SetResult();
-                    try
-                    {
-                        await session.ReadCommandAsync();
-                    }
-                    finally
-                    {
-                        firstConnectionRetired.SetResult();
-                    }
+                    await session.ReadCommandAsync();
                 }
-                else
+                finally
                 {
-                    await session.SendAsync("$5\r\nfresh\r\n");
+                    firstConnectionRetired.SetResult();
                 }
             }
-        );
+            else
+            {
+                await session.SendAsync("$5\r\nfresh\r\n");
+            }
+        });
         await using var seed = FakeValkeyServer.Start(async session =>
         {
             await session.ExpectHandshakeAsync();
@@ -546,23 +543,20 @@ public sealed partial class ValkeyClusterClientTests
             new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
         };
         FakeValkeyServer? server = null;
-        server = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        server = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            await session.ExpectHandshakeAsync();
+            if (index == 0)
             {
-                await session.ExpectHandshakeAsync();
-                if (index == 0)
-                {
-                    Assert.Equal(["CLUSTER", "SHARDS"], await session.ReadCommandAsync());
-                    await session.SendAsync(ShardsTopology(server!.Port));
-                }
-
-                Assert.Equal("GET", (await session.ReadCommandAsync())[0]);
-                arrivals[index].SetResult();
-                await Task.WhenAll(arrivals.Select(static arrival => arrival.Task));
-                await session.SendAsync(index == 0 ? "$4\r\nzero\r\n" : "$3\r\none\r\n");
+                Assert.Equal(["CLUSTER", "SHARDS"], await session.ReadCommandAsync());
+                await session.SendAsync(ShardsTopology(server!.Port));
             }
-        );
+
+            Assert.Equal("GET", (await session.ReadCommandAsync())[0]);
+            arrivals[index].SetResult();
+            await Task.WhenAll(arrivals.Select(static arrival => arrival.Task));
+            await session.SendAsync(index == 0 ? "$4\r\nzero\r\n" : "$3\r\none\r\n");
+        });
         await using var clusterServer = server;
         var options = Options(server.Port);
         options = new ValkeyClusterOptions
@@ -591,25 +585,22 @@ public sealed partial class ValkeyClusterClientTests
         const string key = "cancelled-cluster-key";
         var written = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         FakeValkeyServer? server = null;
-        server = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        server = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            await session.ExpectHandshakeAsync();
+            if (index == 0)
             {
-                await session.ExpectHandshakeAsync();
-                if (index == 0)
-                {
-                    Assert.Equal(["CLUSTER", "SHARDS"], await session.ReadCommandAsync());
-                    await session.SendAsync(ShardsTopology(server!.Port));
-                    Assert.Equal(["GET", key], await session.ReadCommandAsync());
-                    written.SetResult();
-                    await session.ReadCommandAsync();
-                    return;
-                }
-
+                Assert.Equal(["CLUSTER", "SHARDS"], await session.ReadCommandAsync());
+                await session.SendAsync(ShardsTopology(server!.Port));
                 Assert.Equal(["GET", key], await session.ReadCommandAsync());
-                await session.SendAsync("$9\r\nrecovered\r\n");
+                written.SetResult();
+                await session.ReadCommandAsync();
+                return;
             }
-        );
+
+            Assert.Equal(["GET", key], await session.ReadCommandAsync());
+            await session.SendAsync("$9\r\nrecovered\r\n");
+        });
         await using var clusterServer = server;
         await using var cluster = await ValkeyClusterClient.ConnectAsync(
             Options(server.Port),
@@ -1057,40 +1048,34 @@ public sealed partial class ValkeyClusterClientTests
     public async Task PartialNodePoolFailureDisposesOpenedSocketsAndReleasesEveryReservation()
     {
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var target = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
-            {
-                if (index == 0)
-                {
-                    await session.ExpectHandshakeAsync();
-                    try
-                    {
-                        await session.ReadCommandAsync();
-                    }
-                    catch (IOException)
-                    {
-                        closed.TrySetResult();
-                    }
-                }
-                else
-                {
-                    await session.ReadCommandAsync();
-                    session.Close();
-                }
-            }
-        );
-        var lowKey = FindKey(0, 8191);
-        var highKey = FindKey(8192, 16383);
-        await using var healthy = FakeValkeyServer.StartMany(
-            2,
-            async (_, session) =>
+        await using var target = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            if (index == 0)
             {
                 await session.ExpectHandshakeAsync();
-                Assert.Equal(["GET", highKey], await session.ReadCommandAsync());
-                await session.SendAsync("+healthy\r\n");
+                try
+                {
+                    await session.ReadCommandAsync();
+                }
+                catch (IOException)
+                {
+                    closed.TrySetResult();
+                }
             }
-        );
+            else
+            {
+                await session.ReadCommandAsync();
+                session.Close();
+            }
+        });
+        var lowKey = FindKey(0, 8191);
+        var highKey = FindKey(8192, 16383);
+        await using var healthy = FakeValkeyServer.StartMany(2, async (_, session) =>
+        {
+            await session.ExpectHandshakeAsync();
+            Assert.Equal(["GET", highKey], await session.ReadCommandAsync());
+            await session.SendAsync("+healthy\r\n");
+        });
         await using var seed = FakeValkeyServer.Start(async session =>
         {
             await session.ExpectHandshakeAsync();

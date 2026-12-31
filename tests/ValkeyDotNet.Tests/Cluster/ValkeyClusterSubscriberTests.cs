@@ -244,30 +244,27 @@ public sealed partial class ValkeyClusterSubscriberTests
     public async Task DuplicateClusterHandlesOwnIndependentConnectionsAndReleaseCapacity()
     {
         var firstClosed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var primary = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        await using var primary = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            await session.ExpectHandshakeAsync();
+            await session.ReadCommandAsync();
+            await session.SendRawAsync(Ack(ValkeyProtocol.Resp3, "x"u8.ToArray()));
+            if (index == 0)
             {
-                await session.ExpectHandshakeAsync();
-                await session.ReadCommandAsync();
-                await session.SendRawAsync(Ack(ValkeyProtocol.Resp3, "x"u8.ToArray()));
-                if (index == 0)
+                try
                 {
-                    try
-                    {
-                        await session.ReadCommandAsync();
-                    }
-                    finally
-                    {
-                        firstClosed.TrySetResult();
-                    }
-                    return;
+                    await session.ReadCommandAsync();
                 }
-                await firstClosed.Task.WaitAsync(TestToken);
-                await session.SendRawAsync(Message(ValkeyProtocol.Resp3, "x"u8.ToArray()));
-                await session.ReadCommandAsync();
+                finally
+                {
+                    firstClosed.TrySetResult();
+                }
+                return;
             }
-        );
+            await firstClosed.Task.WaitAsync(TestToken);
+            await session.SendRawAsync(Message(ValkeyProtocol.Resp3, "x"u8.ToArray()));
+            await session.ReadCommandAsync();
+        });
         await using var seed = StartSeed(primary.Port);
         await using var subscriber = await ValkeyClusterSubscriber.ConnectAsync(Options(seed.Port), TestToken);
         var first = await subscriber.SubscribeAsync("x", TestToken);
@@ -316,21 +313,18 @@ public sealed partial class ValkeyClusterSubscriberTests
     {
         var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var primary = FakeValkeyServer.StartMany(
-            2,
-            async (index, session) =>
+        await using var primary = FakeValkeyServer.StartMany(2, async (index, session) =>
+        {
+            await session.ExpectHandshakeAsync();
+            await session.ReadCommandAsync();
+            if (index == 1)
             {
-                await session.ExpectHandshakeAsync();
-                await session.ReadCommandAsync();
-                if (index == 1)
-                {
-                    blocked.SetResult();
-                    await release.Task.WaitAsync(TestToken);
-                }
-                await session.SendRawAsync(Ack(ValkeyProtocol.Resp3, "x"u8.ToArray()));
-                await session.ReadCommandAsync();
+                blocked.SetResult();
+                await release.Task.WaitAsync(TestToken);
             }
-        );
+            await session.SendRawAsync(Ack(ValkeyProtocol.Resp3, "x"u8.ToArray()));
+            await session.ReadCommandAsync();
+        });
         await using var seed = StartSeed(primary.Port);
         await using var subscriber = await ValkeyClusterSubscriber.ConnectAsync(
             new ValkeyClusterSubscriberOptions
