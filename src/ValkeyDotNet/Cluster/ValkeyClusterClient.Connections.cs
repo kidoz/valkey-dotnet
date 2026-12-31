@@ -231,6 +231,10 @@ public sealed partial class ValkeyClusterClient
         {
             return await GetClientAsync(endpoint, timeout?.Token ?? cancellationToken).ConfigureAwait(false);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && deadline.PreviouslySent)
+        {
+            throw new ValkeyCommandCanceledException(cancellationToken);
+        }
         catch (OperationCanceledException)
             when (timeout?.IsCancellationRequested == true && !cancellationToken.IsCancellationRequested)
         {

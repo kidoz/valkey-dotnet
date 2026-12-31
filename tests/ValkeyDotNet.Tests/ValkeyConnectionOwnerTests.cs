@@ -752,4 +752,36 @@ public sealed class ValkeyConnectionOwnerTests
         await server.Session;
         Assert.Equal(3, server.ReceivedCommands.Count);
     }
+
+    [Theory]
+    [InlineData("-ERR setup rejected\r\n")]
+    [InlineData("-WRONGPASS authentication rejected\r\n")]
+    [InlineData("+unexpected\r\n")]
+    public async Task RejectedReplacementHandshakePreservesEarlierDelivery(string rejection)
+    {
+        await using var server = FakeValkeyServer.StartMany(
+            2,
+            async (index, session) =>
+            {
+                if (index == 0)
+                {
+                    await session.ExpectHandshakeAsync();
+                    Assert.Equal(["GET", "x"], await session.ReadCommandAsync());
+                    session.Close();
+                    return;
+                }
+                await session.ExpectHandshakeAsync(rejection);
+            }
+        );
+        await using var owner = new ValkeyConnectionOwner(Options(server));
+        var error = await Assert.ThrowsAsync<ValkeyConnectionException>(() =>
+            owner.ExecuteRetryableAsync(new("GET", "x"), TestToken)
+        );
+        Assert.Equal(ValkeyCommandDeliveryStatus.MayHaveBeenSent, error.DeliveryStatus);
+        Assert.Equal(ValkeyConnectionState.Faulted, owner.State);
+        Assert.Same(error.InnerException, await Record.ExceptionAsync(() => owner.ConnectAsync(TestToken)));
+        await server.Session;
+        Assert.Single(server.ReceivedCommands, c => c[0] == "GET");
+        Assert.Equal(2, server.ReceivedCommands.Count(c => c[0] == "HELLO"));
+    }
 }

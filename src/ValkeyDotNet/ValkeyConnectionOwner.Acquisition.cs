@@ -23,9 +23,13 @@ public sealed partial class ValkeyConnectionOwner
         {
             throw deadline.Expired();
         }
-        catch (ValkeyConnectionException error)
-            when (deadline.PreviouslySent && error.DeliveryStatus == ValkeyCommandDeliveryStatus.NotSent)
+        catch (Exception error)
+            when (deadline.PreviouslySent
+                && error is not OperationCanceledException
+                && !_shutdown.IsCancellationRequested
+            )
         {
+            // A setup reply belongs to HELLO/SELECT, never to the earlier application command.
             throw new ValkeyConnectionException("Valkey recovery failed after an earlier command attempt.", error);
         }
     }

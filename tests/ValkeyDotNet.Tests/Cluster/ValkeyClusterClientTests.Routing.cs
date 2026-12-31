@@ -228,6 +228,65 @@ public sealed partial class ValkeyClusterClientTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PipelineCancellationPreservesEarlierSiblingDelivery(bool includeSibling)
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var connecting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var high = FakeValkeyServer.Start(async session =>
+        {
+            Assert.Equal("HELLO", (await session.ReadCommandAsync())[0]);
+            connecting.SetResult();
+            await session.ReadCommandAsync();
+        });
+        var lowKey = FindKey(0, 8191);
+        var highKey = FindKey(8192, 16383);
+        FakeValkeyServer? seed = null;
+        await using var server = seed = FakeValkeyServer.Start(async session =>
+        {
+            await session.ExpectHandshakeAsync();
+            await session.ReadCommandAsync();
+            await session.SendAsync(
+                "*2\r\n" + Shard(0, 8191, "127.0.0.1", seed!.Port) + Shard(8192, 16383, "127.0.0.1", high.Port)
+            );
+            if (includeSibling)
+            {
+                Assert.Equal(["INCR", lowKey], await session.ReadCommandAsync());
+                await session.SendAsync(":1\r\n");
+            }
+            Assert.Equal(["PING"], await session.ReadCommandAsync());
+            await session.SendAsync("+PONG\r\n");
+        });
+        await using var cluster = await ValkeyClusterClient.ConnectAsync(Options(server.Port), token);
+        var commands = new List<ValkeyClusterCommand>();
+        if (includeSibling)
+        {
+            commands.Add(new(lowKey, new("INCR", lowKey)));
+        }
+        commands.Add(new(highKey, new("GET", highKey)));
+        var pipeline = cluster.ExecutePipelineAsync(commands, cancel.Token);
+        await connecting.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+        // PONG proves the reader has consumed the preceding INCR reply.
+        Assert.Equal("PONG", await cluster.PingAsync(token));
+        await cancel.CancelAsync();
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pipeline);
+        if (includeSibling)
+        {
+            Assert.Equal(
+                ValkeyCommandDeliveryStatus.MayHaveBeenSent,
+                Assert.IsType<ValkeyCommandCanceledException>(error).DeliveryStatus
+            );
+            Assert.Equal(cancel.Token, error.CancellationToken);
+        }
+        else
+        {
+            Assert.IsNotAssignableFrom<IValkeyCommandFailure>(error);
+        }
+    }
+
     private static ValkeyClientOptions ShortTimeout(int port) =>
         new()
         {
@@ -296,5 +355,44 @@ public sealed partial class ValkeyClusterClientTests
         );
         Assert.Equal(ValkeyCommandDeliveryStatus.MayHaveBeenSent, error.DeliveryStatus);
         Assert.Equal("ok", await cluster.GetStringAsync("x", token));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CancellationWhileAcquiringRedirectTargetPreservesDelivery(bool pipeline)
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var connecting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var target = FakeValkeyServer.Start(async session =>
+        {
+            Assert.Equal("HELLO", (await session.ReadCommandAsync())[0]);
+            connecting.SetResult();
+            await session.ReadCommandAsync();
+        });
+        FakeValkeyServer? seed = null;
+        await using var source = seed = FakeValkeyServer.Start(async session =>
+        {
+            await session.ExpectHandshakeAsync();
+            await session.ReadCommandAsync();
+            await session.SendAsync(ShardsTopology(seed!.Port));
+            Assert.Equal(["INCR", "x"], await session.ReadCommandAsync());
+            await session.SendAsync($"-ASK {ValkeyClusterClient.GetHashSlot("x")} :{target.Port}\r\n");
+            Assert.Equal(["PING"], await session.ReadCommandAsync());
+            await session.SendAsync("+PONG\r\n");
+        });
+        await using var cluster = await ValkeyClusterClient.ConnectAsync(Options(source.Port), token);
+        Task operation = pipeline
+            ? cluster.ExecutePipelineAsync([new("x", new("INCR", "x"))], cancel.Token)
+            : cluster.ExecuteAsync("x", new("INCR", "x"), cancel.Token);
+        await connecting.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+        await cancel.CancelAsync();
+        var error = await Assert.ThrowsAsync<ValkeyCommandCanceledException>(() =>
+            operation.WaitAsync(TimeSpan.FromSeconds(5), token)
+        );
+        Assert.Equal(ValkeyCommandDeliveryStatus.MayHaveBeenSent, error.DeliveryStatus);
+        Assert.Equal(cancel.Token, error.CancellationToken);
+        Assert.Equal("PONG", await cluster.PingAsync(token));
     }
 }

@@ -95,6 +95,10 @@ public sealed partial class ValkeyClient
                     .ConfigureAwait(false);
             }
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new ValkeyCommandCanceledException(cancellationToken);
+        }
         finally
         {
             if (acquired)

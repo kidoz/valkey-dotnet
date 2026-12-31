@@ -218,6 +218,10 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
                     await RemoveClientAsync(endpoint, client).ConfigureAwait(false);
                 }
 
+                if (deadline.PreviouslySent)
+                {
+                    throw new ValkeyCommandCanceledException(cancellationToken);
+                }
                 throw;
             }
             catch (ObjectDisposedException disposedException)
@@ -311,6 +315,30 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
                 duration,
                 allUnsent ? ValkeyCommandDeliveryStatus.NotSent : ValkeyCommandDeliveryStatus.MayHaveBeenSent
             );
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // WhenAll propagates just one cancellation. A different group may have written.
+            foreach (var group in tasks)
+            {
+                if (group.IsCompletedSuccessfully)
+                {
+                    throw new ValkeyCommandCanceledException(cancellationToken);
+                }
+                try
+                {
+                    await group.ConfigureAwait(false);
+                }
+                catch (ValkeyCommandCanceledException)
+                {
+                    throw new ValkeyCommandCanceledException(cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    // This group was cancelled before admission.
+                }
+            }
+            throw;
         }
         return responses;
     }
@@ -584,6 +612,10 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
                     await RemoveClientAsync(endpoint, client).ConfigureAwait(false);
                 }
 
+                if (deadline.PreviouslySent)
+                {
+                    throw new ValkeyCommandCanceledException(cancellationToken);
+                }
                 throw;
             }
             catch (ObjectDisposedException disposedException)
