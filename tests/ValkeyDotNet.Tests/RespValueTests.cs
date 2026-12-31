@@ -63,7 +63,9 @@ public sealed class RespValueTests
     {
         var payload = new byte[256];
         for (var i = 0; i < payload.Length; i++)
+        {
             payload[i] = (byte)i;
+        }
 
         var text = RespValue.Bytes(RespType.BlobString, payload).ToString();
 
@@ -97,5 +99,18 @@ public sealed class RespValueTests
         );
         Assert.Equal(ValkeyCommandDeliveryStatus.ReplyReceived, failure.DeliveryStatus);
         Assert.Throws<ValkeyServerException>(RespValue.Bytes(RespType.BlobError, "ERR x"u8.ToArray()).ThrowIfError);
+    }
+
+    [Fact]
+    public void MetadataOmitsContentsAndScalars()
+    {
+        var value = RespValue.Bytes(RespType.BlobString, "secret"u8.ToArray());
+        Assert.Equal("BlobString(6)", value.ToMetadataString());
+        Assert.Equal("SimpleError(6)", RespValue.Bytes(RespType.SimpleError, "secret"u8.ToArray()).ToMetadataString());
+        Assert.Equal("Integer", RespValue.Integer(123).ToMetadataString());
+        Assert.Equal("Boolean", RespValue.Boolean(true).ToMetadataString());
+        Assert.Equal("Null", RespValue.Null().ToMetadataString());
+        Assert.Equal("Array[1]", RespValue.Items(RespType.Array, [value]).ToMetadataString());
+        Assert.Equal("Map[1]", RespValue.Pairs(RespType.Map, [new(value, value)]).ToMetadataString());
     }
 }

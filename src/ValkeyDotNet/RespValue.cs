@@ -48,16 +48,25 @@ public sealed class RespValue
     public ReadOnlyMemory<byte> AsBytes()
     {
         if (_bytes is null)
+        {
             throw WrongType("a string or error");
+        }
+
         return _bytes;
     }
 
     public string? AsString()
     {
         if (Type == RespType.Null)
+        {
             return null;
+        }
+
         if (_bytes is null)
+        {
             throw WrongType("a string or error");
+        }
+
         return Encoding.UTF8.GetString(_bytes);
     }
 
@@ -70,28 +79,40 @@ public sealed class RespValue
     public BigInteger AsBigInteger()
     {
         if (Type != RespType.BigNumber)
+        {
             throw WrongType("a big number");
+        }
+
         return BigInteger.Parse(AsString()!, CultureInfo.InvariantCulture);
     }
 
     public IReadOnlyList<RespValue> AsArray()
     {
         if (Type is not (RespType.Array or RespType.Set or RespType.Push))
+        {
             throw WrongType("an array, set, or push");
+        }
+
         return _items!;
     }
 
     public IReadOnlyList<KeyValuePair<RespValue, RespValue>> AsMap()
     {
         if (Type != RespType.Map)
+        {
             throw WrongType("a map");
+        }
+
         return _pairs!;
     }
 
     public ValkeyServerException ToServerException()
     {
         if (Type is not (RespType.SimpleError or RespType.BlobError))
+        {
             throw WrongType("an error");
+        }
+
         const int maxPreviewBytes = 2048;
         var bytes = AsBytes().Span;
         var shown = Math.Min(bytes.Length, maxPreviewBytes);
@@ -140,12 +161,27 @@ public sealed class RespValue
     public void ThrowIfError()
     {
         if (Type is RespType.SimpleError or RespType.BlobError)
+        {
             throw ToServerException();
+        }
     }
 
     /// <summary>
-    /// A short, bounded diagnostic form for logs. String and error payloads are reported as their
-    /// type, byte length, and a truncated preview escaped to printable ASCII — never the whole value.
+    /// Returns only the type and, for strings or aggregates, the byte length or member count.
+    /// No scalar value, payload, format, or attribute appears in this description.
+    /// </summary>
+    public string ToMetadataString() =>
+        Type switch
+        {
+            RespType.Array or RespType.Set or RespType.Push => $"{Type}[{_items!.Count}]",
+            RespType.Map => $"Map[{_pairs!.Count}]",
+            _ when _bytes is not null => $"{Type}({_bytes.Length})",
+            _ => Type.ToString(),
+        };
+
+    /// <summary>
+    /// Includes scalar values and up to 48 characters of string or error content.
+    /// Use <see cref="ToMetadataString"/> to omit values from diagnostics.
     /// </summary>
     public override string ToString() =>
         Type switch
@@ -162,7 +198,9 @@ public sealed class RespValue
     private string DescribePayload()
     {
         if (_bytes is null)
+        {
             return Type.ToString();
+        }
 
         // Decode only what the preview can show: a payload may be megabytes, and a log line must not
         // carry — or pay for — the whole thing.
@@ -173,10 +211,16 @@ public sealed class RespValue
         var builder = new StringBuilder();
         builder.Append(Type).Append('(').Append(_bytes.Length).Append(") \"");
         for (var i = 0; i < shown; i++)
+        {
             AppendEscaped(builder, text[i]);
+        }
+
         builder.Append('"');
         if (shown < text.Length || decodedBytes < _bytes.Length)
+        {
             builder.Append('…');
+        }
+
         return builder.ToString();
     }
 
@@ -205,9 +249,14 @@ public sealed class RespValue
                 break;
             default:
                 if (character is >= ' ' and <= '~')
+                {
                     builder.Append(character);
+                }
                 else
+                {
                     builder.Append("\\u").Append(((int)character).ToString("X4", CultureInfo.InvariantCulture));
+                }
+
                 break;
         }
     }
