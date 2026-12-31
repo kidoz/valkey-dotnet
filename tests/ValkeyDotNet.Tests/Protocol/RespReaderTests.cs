@@ -334,7 +334,10 @@ public sealed class RespReaderTests
                 var destination = call.ArgAt<Memory<byte>>(0);
                 var count = Math.Min(2, payload.Length - offset);
                 if (count == 0)
+                {
                     return ValueTask.FromResult(0);
+                }
+
                 payload.AsMemory(offset, count).CopyTo(destination);
                 offset += count;
                 return ValueTask.FromResult(count);

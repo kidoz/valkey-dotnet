@@ -18,7 +18,10 @@ internal sealed class RestartValkeyServer : IAsyncDisposable
     internal RestartValkeyServer(string version)
     {
         if (version is not ("7.2" or "8.1" or "9.1"))
+        {
             throw new ArgumentOutOfRangeException(nameof(version));
+        }
+
         _version = version;
         using var reservation = new TcpListener(IPAddress.Loopback, 0);
         reservation.Start();
@@ -32,7 +35,10 @@ internal sealed class RestartValkeyServer : IAsyncDisposable
     internal async Task StartNewAsync(CancellationToken cancellationToken)
     {
         if (_created)
+        {
             throw new InvalidOperationException("This fixture has already created its project.");
+        }
+
         var context = Environment.GetEnvironmentVariable("DOCKER_CONTEXT");
         var dockerHost = !string.IsNullOrWhiteSpace(context)
             ? (
@@ -52,9 +58,12 @@ internal sealed class RestartValkeyServer : IAsyncDisposable
             !dockerHost.StartsWith("unix://", StringComparison.Ordinal)
             && !dockerHost.StartsWith("npipe:////./pipe/", StringComparison.Ordinal)
         )
+        {
             throw new InvalidOperationException(
                 "Restart tests require a local Unix-socket or named-pipe Docker endpoint."
             );
+        }
+
         _dockerHost = dockerHost;
         _created = true;
         await ComposeAsync(["up", "-d", "--wait", "--wait-timeout", "45"], cancellationToken);
@@ -87,7 +96,9 @@ internal sealed class RestartValkeyServer : IAsyncDisposable
                     cancellationToken
                 );
                 if (await probe.PingAsync(cancellationToken) == "PONG")
+                {
                     return;
+                }
             }
             catch (Exception exception)
                 when (exception is SocketException or IOException or TimeoutException or ValkeyConnectionException)
@@ -101,7 +112,10 @@ internal sealed class RestartValkeyServer : IAsyncDisposable
     private async Task VerifyTargetAsync(CancellationToken cancellationToken)
     {
         if (_container is null || _container.Length != 64 || !_container.All(Uri.IsHexDigit))
+        {
             throw new InvalidOperationException("Refusing to operate without one exact container identifier.");
+        }
+
         using var inspection = JsonDocument.Parse(await DockerAsync(["inspect", _container], cancellationToken));
         var target = inspection.RootElement[0];
         var config = target.GetProperty("Config");
@@ -116,15 +130,20 @@ internal sealed class RestartValkeyServer : IAsyncDisposable
             || binding.GetProperty("HostIp").GetString() != "127.0.0.1"
             || binding.GetProperty("HostPort").GetString() != Port.ToString(CultureInfo.InvariantCulture)
         )
+        {
             throw new InvalidOperationException(
                 "Disposable container identity or endpoint changed; refusing the action."
             );
+        }
     }
 
     public async ValueTask DisposeAsync()
     {
         if (!_created)
+        {
             return;
+        }
+
         using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         // Find a container even after a partially failed 'up', then validate it before deletion.
         var containers = (await ComposeAsync(["ps", "--all", "--quiet"], cleanup.Token)).Split(
@@ -132,12 +151,18 @@ internal sealed class RestartValkeyServer : IAsyncDisposable
             StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries
         );
         if (containers.Length > 1)
+        {
             throw new InvalidOperationException($"Unexpected resources in {Project}; manual cleanup is required.");
+        }
+
         if (containers.Length == 1)
         {
             _container ??= containers[0];
             if (_container != containers[0])
+            {
                 throw new InvalidOperationException("The disposable container was replaced; refusing cleanup.");
+            }
+
             await VerifyTargetAsync(cleanup.Token);
         }
         await ComposeAsync(["down", "--volumes", "--timeout", "5"], cleanup.Token);
@@ -169,7 +194,10 @@ internal sealed class RestartValkeyServer : IAsyncDisposable
             RedirectStandardError = true,
         };
         foreach (var argument in arguments)
+        {
             process.StartInfo.ArgumentList.Add(argument);
+        }
+
         process.StartInfo.Environment["VALKEYDOTNET_RESILIENCE_VERSION"] = _version;
         process.StartInfo.Environment["VALKEYDOTNET_RESILIENCE_PORT"] = Port.ToString(CultureInfo.InvariantCulture);
         process.StartInfo.Environment["VALKEYDOTNET_RESILIENCE_TOKEN"] = _token;
@@ -181,7 +209,10 @@ internal sealed class RestartValkeyServer : IAsyncDisposable
             process.StartInfo.Environment["DOCKER_HOST"] = _dockerHost;
         }
         if (!process.Start())
+        {
             throw new InvalidOperationException("Could not start Docker.");
+        }
+
         var output = process.StandardOutput.ReadToEndAsync(timeout.Token);
         var error = process.StandardError.ReadToEndAsync(timeout.Token);
         try
@@ -190,7 +221,10 @@ internal sealed class RestartValkeyServer : IAsyncDisposable
             var result = await output;
             var details = await error;
             if (process.ExitCode != 0)
+            {
                 throw new InvalidOperationException($"Docker failed for disposable project {Project}: {details}");
+            }
+
             return result;
         }
         finally

@@ -98,9 +98,13 @@ public sealed class ValkeyClusterClientScriptTests
                 }
                 Assert.Equal("EVAL", (await session.ReadCommandAsync())[0]);
                 if (index == 0)
+                {
                     session.Close();
+                }
                 else
+                {
                     await session.SendAsync("+fresh\r\n");
+                }
             }
         );
         await using var seed = FakeValkeyServer.Start(async session =>

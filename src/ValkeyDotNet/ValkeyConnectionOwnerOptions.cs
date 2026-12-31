@@ -29,14 +29,28 @@ public sealed class ValkeyConnectionOwnerOptions
         ArgumentNullException.ThrowIfNull(Connection);
         Connection.Validate();
         if (MaxConcurrentOperations is < 1 or > 1024 * 1024)
+        {
             throw new ArgumentOutOfRangeException(nameof(MaxConcurrentOperations));
+        }
+
         if (MaxConnectAttempts is < 1 or > 100)
+        {
             throw new ArgumentOutOfRangeException(nameof(MaxConnectAttempts));
+        }
+
         if (MaxCommandRetries is < 0 or > 16)
+        {
             throw new ArgumentOutOfRangeException(nameof(MaxCommandRetries));
+        }
+
         if (InitialReconnectDelay < TimeSpan.FromMilliseconds(1) || InitialReconnectDelay > MaxReconnectDelay)
+        {
             throw new ArgumentOutOfRangeException(nameof(InitialReconnectDelay));
+        }
+
         if (MaxReconnectDelay.TotalMilliseconds > uint.MaxValue - 1)
+        {
             throw new ArgumentOutOfRangeException(nameof(MaxReconnectDelay));
+        }
     }
 }

@@ -606,7 +606,10 @@ public sealed class ValkeyClientTests
         {
             await session.ExpectHandshakeAsync();
             for (var i = 0; i < 3; i++)
+            {
                 await session.ReadCommandAsync();
+            }
+
             await session.SendAsync("+OK\r\n:1\r\n");
             session.Close();
         });
@@ -905,12 +908,16 @@ public sealed class ValkeyClientTests
             await session.ExpectHandshakeAsync();
             var commands = new string[callers][];
             for (var i = 0; i < callers; i++)
+            {
                 commands[i] = await session.ReadCommandAsync();
+            }
 
             // Holding every reply until every command arrives proves callers share one multiplexed
             // socket. A client that holds its write lock while awaiting a reply deadlocks here.
             for (var i = 0; i < callers; i++)
+            {
                 await session.SendAsync($"+{commands[i][1]}\r\n");
+            }
         });
         await using var client = await ValkeyClient.ConnectAsync(
             server.ClientOptions(),
@@ -929,7 +936,9 @@ public sealed class ValkeyClientTests
         );
 
         for (var index = 0; index < callers; index++)
+        {
             Assert.Equal(index.ToString(CultureInfo.InvariantCulture), replies[index].AsString());
+        }
     }
 
     [Fact]

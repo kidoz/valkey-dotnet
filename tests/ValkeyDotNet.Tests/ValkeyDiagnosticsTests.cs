@@ -140,7 +140,9 @@ public sealed class ValkeyDiagnosticsTests
                 await session.ExpectHandshakeAsync();
                 await session.ReadCommandAsync();
                 if (index == 0)
+                {
                     session.Close();
+                }
                 else
                 {
                     await session.SendAsync("+value\r\n");
@@ -157,7 +159,10 @@ public sealed class ValkeyDiagnosticsTests
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         while (capture.Total("valkey.owner.reconnects") == 0)
+        {
             await Task.Delay(1, timeout.Token);
+        }
+
         await owner.DisposeAsync();
         Assert.Equal(1, capture.Total("valkey.owner.operations"));
         Assert.Equal(2, capture.Total("valkey.owner.connection.attempts"));
@@ -262,7 +267,9 @@ public sealed class ValkeyDiagnosticsTests
         meter.InstrumentPublished = (instrument, subscribed) =>
         {
             if (instrument.Meter.Name == ValkeyDiagnostics.MeterName)
+            {
                 subscribed.EnableMeasurementEvents(instrument);
+            }
         };
         meter.SetMeasurementEventCallback<long>(
             (_, _, _, _) =>
@@ -313,14 +320,19 @@ public sealed class ValkeyDiagnosticsTests
         meter.InstrumentPublished = (instrument, subscribed) =>
         {
             if (instrument.Meter.Name == ValkeyDiagnostics.MeterName)
+            {
                 subscribed.EnableMeasurementEvents(instrument);
+            }
         };
         meter.SetMeasurementEventCallback<long>(
             (_, _, _, _) =>
             {
                 var read = Task.Run(() => owner.State, TestToken);
                 if (!read.Wait(TimeSpan.FromSeconds(5), TestToken))
+                {
                     Interlocked.Increment(ref blocked);
+                }
+
                 Interlocked.Increment(ref observed);
             }
         );
@@ -371,7 +383,9 @@ public sealed class ValkeyDiagnosticsTests
             _meter.InstrumentPublished = (instrument, listener) =>
             {
                 if (instrument.Meter.Name == ValkeyDiagnostics.MeterName)
+                {
                     listener.EnableMeasurementEvents(instrument);
+                }
             };
             _meter.SetMeasurementEventCallback<long>(
                 (instrument, value, tags, _) =>

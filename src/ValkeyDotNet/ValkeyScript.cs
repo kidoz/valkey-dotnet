@@ -42,9 +42,15 @@ public sealed class ValkeyScript
         values[0] = useHash ? _hashArgument : new ValkeyArgument(_source);
         values[1] = keys.Count;
         for (var i = 0; i < keys.Count; i++)
+        {
             values[i + 2] = keys[i];
+        }
+
         for (var i = 0; i < arguments.Count; i++)
+        {
             values[i + 2 + keys.Count] = arguments[i];
+        }
+
         return new ValkeyCommand(useHash ? "EVALSHA" : "EVAL", values);
     }
 

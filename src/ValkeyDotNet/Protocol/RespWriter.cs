@@ -12,13 +12,17 @@ internal static class RespWriter
         var argumentCount = checked(arguments.Length + 1);
         var length = GetArrayHeaderLength(argumentCount) + GetBulkStringLength(command.NameBytes.Length);
         foreach (var argument in arguments)
+        {
             length = checked(length + GetBulkStringLength(argument.Bytes.Length));
+        }
 
         var result = GC.AllocateUninitializedArray<byte>(length);
         var written = WriteArrayHeader(result, argumentCount);
         written += WriteBulkString(result.AsSpan(written), command.NameBytes.Span);
         foreach (var argument in arguments)
+        {
             written += WriteBulkString(result.AsSpan(written), argument.Bytes.Span);
+        }
 
         Debug.Assert(written == result.Length, "RESP command size calculation must exactly match the encoded payload.");
         return result;
@@ -47,7 +51,10 @@ internal static class RespWriter
     {
         destination[0] = (byte)'*';
         if (!Utf8Formatter.TryFormat(count, destination[1..], out var digits))
+        {
             throw new InvalidOperationException("The RESP command buffer was sized incorrectly.");
+        }
+
         WriteCrLf(destination[(digits + 1)..]);
         return digits + 3;
     }
@@ -56,7 +63,9 @@ internal static class RespWriter
     {
         destination[0] = (byte)'$';
         if (!Utf8Formatter.TryFormat(value.Length, destination[1..], out var digits))
+        {
             throw new InvalidOperationException("The RESP command buffer was sized incorrectly.");
+        }
 
         var offset = digits + 1;
         WriteCrLf(destination[offset..]);

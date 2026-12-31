@@ -13,7 +13,9 @@ public sealed class ValkeyCompatibilityTests
     {
         var endpoint = Environment.GetEnvironmentVariable("VALKEYDOTNET_ENDPOINT");
         if (string.IsNullOrWhiteSpace(endpoint))
+        {
             Assert.Skip("Set VALKEYDOTNET_ENDPOINT to run the live Valkey compatibility tests.");
+        }
 
         var parts = endpoint.Split(':', 2);
         return (parts[0], parts.Length == 2 ? int.Parse(parts[1], CultureInfo.InvariantCulture) : 6379);
@@ -43,7 +45,10 @@ public sealed class ValkeyCompatibilityTests
         foreach (var line in info.AsString()!.Split('\n'))
         {
             if (!line.StartsWith("valkey_version:", StringComparison.Ordinal))
+            {
                 continue;
+            }
+
             return Version.Parse(line["valkey_version:".Length..].Trim());
         }
 
@@ -135,7 +140,9 @@ public sealed class ValkeyCompatibilityTests
         // Every byte value, including NUL, CR, and LF, which naive framing would corrupt.
         var payload = new byte[256];
         for (var i = 0; i < payload.Length; i++)
+        {
             payload[i] = (byte)i;
+        }
 
         var key = NewKey();
         try

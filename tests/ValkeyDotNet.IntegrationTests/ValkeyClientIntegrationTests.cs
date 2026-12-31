@@ -306,16 +306,22 @@ public sealed class ValkeyClientIntegrationTests
     public async Task OwnedServerRestartsRecoverWithoutOfflineWriteReplayOrResourceGrowth(ValkeyProtocol protocol)
     {
         if (Environment.GetEnvironmentVariable("VALKEYDOTNET_RUN_RESTART_TESTS") != "1")
+        {
             Assert.Skip(
                 "Set VALKEYDOTNET_RUN_RESTART_TESTS=1 to create and restart an isolated disposable Docker server."
             );
+        }
+
         var version = Environment.GetEnvironmentVariable("VALKEYDOTNET_RESILIENCE_VERSION") ?? "9.1";
         var cycles = int.Parse(
             Environment.GetEnvironmentVariable("VALKEYDOTNET_RESILIENCE_CYCLES") ?? "3",
             CultureInfo.InvariantCulture
         );
         if (cycles is < 1 or > 100)
+        {
             throw new InvalidOperationException("VALKEYDOTNET_RESILIENCE_CYCLES must be between 1 and 100.");
+        }
+
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         deadline.CancelAfter(TimeSpan.FromMinutes(10));
         var token = deadline.Token;
@@ -329,7 +335,9 @@ public sealed class ValkeyClientIntegrationTests
                 instrument.Meter.Name == ValkeyDiagnostics.MeterName
                 && instrument.Name == "valkey.owner.operations.active"
             )
+            {
                 listener.EnableMeasurementEvents(instrument);
+            }
         };
         metrics.SetMeasurementEventCallback<long>(
             (_, value, _, _) => Interlocked.Exchange(ref activeOperations, value)
@@ -367,7 +375,10 @@ public sealed class ValkeyClientIntegrationTests
         {
             await server.StopAsync(token);
             while (owner.State == ValkeyConnectionState.Connected)
+            {
                 await Task.Delay(10, token);
+            }
+
             Assert.Equal(ValkeyConnectionState.Disconnected, owner.State);
             var offline = await Assert.ThrowsAsync<ValkeyConnectionException>(() =>
                 owner.ExecuteAsync(new ValkeyCommand("INCR", "offline-write"), token)
@@ -443,15 +454,22 @@ public sealed class ValkeyClientIntegrationTests
         metrics.InstrumentPublished = (instrument, listener) =>
         {
             if (instrument.Meter.Name == ValkeyDiagnostics.MeterName)
+            {
                 listener.EnableMeasurementEvents(instrument);
+            }
         };
         metrics.SetMeasurementEventCallback<long>(
             (instrument, value, _, _) =>
             {
                 if (instrument.Name == "valkey.owner.connection.attempts")
+                {
                     Interlocked.Add(ref attempts, value);
+                }
+
                 if (instrument.Name == "valkey.owner.reconnects" && Interlocked.Add(ref reconnects, value) == 3)
+                {
                     recovered.TrySetResult();
+                }
             }
         );
         metrics.Start();
@@ -486,7 +504,10 @@ public sealed class ValkeyClientIntegrationTests
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(10));
             while (owner.State == ValkeyConnectionState.Connected)
+            {
                 await Task.Delay(10, deadline.Token);
+            }
+
             Assert.Equal(ValkeyConnectionState.Disconnected, owner.State);
             await control.ExecuteAsync(new ValkeyCommand("SCRIPT", "FLUSH"), token);
             var results = await owner.ExecutePipelineWithDeadlineAsync(
@@ -531,7 +552,9 @@ public sealed class ValkeyClientIntegrationTests
     {
         var endpoint = Environment.GetEnvironmentVariable("VALKEYDOTNET_ENDPOINT");
         if (string.IsNullOrWhiteSpace(endpoint))
+        {
             Assert.Skip("Set VALKEYDOTNET_ENDPOINT to run the live Valkey integration test.");
+        }
 
         var parts = endpoint.Split(':', 2);
         return (parts[0], parts.Length == 2 ? int.Parse(parts[1], CultureInfo.InvariantCulture) : 6379);

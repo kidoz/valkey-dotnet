@@ -66,9 +66,14 @@ public sealed class ValkeyConnectionOwnerTests
         Assert.Equal(ValkeyCommandDeliveryStatus.NotSent, failure.DeliveryStatus);
         // Kernels may refuse a bound/non-listening endpoint or silently drop its SYN packets.
         if (failure.InnerException is SocketException socketFailure)
+        {
             Assert.Equal(SocketError.ConnectionRefused, socketFailure.SocketErrorCode);
+        }
         else
+        {
             Assert.IsType<TimeoutException>(failure.InnerException);
+        }
+
         Assert.Equal(ValkeyConnectionState.Disconnected, owner.State);
 
         endpoint.Listen(1);
@@ -110,7 +115,10 @@ public sealed class ValkeyConnectionOwnerTests
                 {
                     var observed = Interlocked.CompareExchange(ref peakSessions, active, peak);
                     if (observed == peak)
+                    {
                         break;
+                    }
+
                     peak = observed;
                 }
                 try
@@ -125,7 +133,9 @@ public sealed class ValkeyConnectionOwnerTests
                         await session.SendAsync($"+{command[1]}\r\n");
                     }
                     for (var i = 0; i < callers; i++)
+                    {
                         Assert.Equal(["INCR", "ambiguous"], await session.ReadCommandAsync());
+                    }
                 }
                 finally
                 {
@@ -169,7 +179,10 @@ public sealed class ValkeyConnectionOwnerTests
                     )
                 );
             foreach (var failure in await Task.WhenAll(failures))
+            {
                 Assert.Equal(ValkeyCommandDeliveryStatus.MayHaveBeenSent, failure.DeliveryStatus);
+            }
+
             Assert.Equal(ValkeyConnectionState.Disconnected, owner.State);
         }
         await owner.DisposeAsync();
@@ -194,7 +207,10 @@ public sealed class ValkeyConnectionOwnerTests
                 if (index == 0)
                 {
                     for (var i = 0; i < callers; i++)
+                    {
                         Assert.Equal("GET", (await session.ReadCommandAsync())[0]);
+                    }
+
                     session.Close();
                     return;
                 }
@@ -506,7 +522,9 @@ public sealed class ValkeyConnectionOwnerTests
                     await session.ReadCommandAsync();
                 }
                 else
+                {
                     session.Close();
+                }
             }
         );
         await using var owner = new ValkeyConnectionOwner(Options(server));
@@ -516,7 +534,9 @@ public sealed class ValkeyConnectionOwnerTests
             TestToken
         );
         if (recover)
+        {
             Assert.Equal("value", (await operation).AsString());
+        }
         else
         {
             var error = await Assert.ThrowsAsync<ValkeyConnectionException>(() => operation);
@@ -640,9 +660,14 @@ public sealed class ValkeyConnectionOwnerTests
         await using var owner = new ValkeyConnectionOwner(Options(server));
         var first = await Record.ExceptionAsync(() => owner.ConnectAsync(TestToken));
         if (authentication)
+        {
             Assert.IsType<ValkeyServerException>(first);
+        }
         else
+        {
             Assert.IsType<ValkeyProtocolException>(first);
+        }
+
         Assert.Equal(ValkeyConnectionState.Faulted, owner.State);
         Assert.Same(first, await Record.ExceptionAsync(() => owner.ConnectAsync(TestToken)));
         await server.Session;
@@ -666,9 +691,14 @@ public sealed class ValkeyConnectionOwnerTests
             owner.ExecuteRetryableAsync(new ValkeyCommand("GET", "key"), TestToken)
         );
         if (serverError)
+        {
             Assert.IsType<ValkeyServerException>(error);
+        }
         else
+        {
             Assert.IsType<ValkeyProtocolException>(error);
+        }
+
         await owner.DisposeAsync();
         await server.Session;
         Assert.Single(server.ReceivedCommands, c => c[0] == "GET");
@@ -689,7 +719,10 @@ public sealed class ValkeyConnectionOwnerTests
         await handshake.Task.WaitAsync(TimeSpan.FromSeconds(10), TestToken);
         await owner.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestToken);
         foreach (var waiter in waiters)
+        {
             await Assert.ThrowsAsync<ObjectDisposedException>(() => waiter);
+        }
+
         Assert.Equal(ValkeyConnectionState.Disposed, owner.State);
         await server.Session;
     }

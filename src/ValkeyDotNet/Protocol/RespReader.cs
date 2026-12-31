@@ -161,7 +161,10 @@ internal sealed class RespReader
             .ConfigureAwait(false);
         var bytes = value.AsBytes();
         if (bytes.Length < 4 || bytes.Span[3] != (byte)':')
+        {
             throw new ValkeyProtocolException("A verbatim string must start with a three-byte format followed by ':'.");
+        }
+
         var format = Encoding.ASCII.GetString(bytes.Span[..3]);
         return RespValue.Bytes(RespType.VerbatimString, bytes[4..].ToArray(), format);
     }
@@ -183,7 +186,10 @@ internal sealed class RespReader
                 if (prefix == (byte)'.')
                 {
                     if ((await ReadLineAsync(cancellationToken).ConfigureAwait(false)).Length != 0)
+                    {
                         throw new ValkeyProtocolException("Invalid streamed aggregate terminator.");
+                    }
+
                     break;
                 }
                 streamed.Add(await ReadAfterPrefixAsync(prefix, depth + 1, cancellationToken).ConfigureAwait(false));
@@ -193,7 +199,10 @@ internal sealed class RespReader
 
         var count = ParseCount(countText, nullable, type);
         if (count < 0)
+        {
             return RespValue.Null();
+        }
+
         EnsureCardinalityFits(type, count, valuesPerEntry: 1);
 
         var values = new List<RespValue>(InitialCapacity(count));
@@ -217,7 +226,10 @@ internal sealed class RespReader
                 if (prefix == (byte)'.')
                 {
                     if ((await ReadLineAsync(cancellationToken).ConfigureAwait(false)).Length != 0)
+                    {
                         throw new ValkeyProtocolException("Invalid streamed map terminator.");
+                    }
+
                     break;
                 }
                 streamed.Add(await ReadPairAsync(prefix, depth, cancellationToken).ConfigureAwait(false));
@@ -278,7 +290,10 @@ internal sealed class RespReader
     private async ValueTask<RespValue> ReadNullAsync(CancellationToken cancellationToken)
     {
         if ((await ReadLineAsync(cancellationToken).ConfigureAwait(false)).Length != 0)
+        {
             throw new ValkeyProtocolException("RESP3 null must be followed immediately by CRLF.");
+        }
+
         return RespValue.Null();
     }
 
@@ -296,7 +311,10 @@ internal sealed class RespReader
     private static RespValue ReadBigNumber(string text)
     {
         if (!BigInteger.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _))
+        {
             throw new ValkeyProtocolException($"Invalid RESP3 big number ({text.Length} bytes).");
+        }
+
         return RespValue.Bytes(RespType.BigNumber, Encoding.ASCII.GetBytes(text));
     }
 
@@ -323,9 +341,15 @@ internal sealed class RespReader
     {
         var value = ParseInt64(text, "length");
         if (value < -1 || value > int.MaxValue)
+        {
             throw new ValkeyProtocolException("RESP length is outside the supported range.");
+        }
+
         if (value < 0 && !nullable)
+        {
             throw new ValkeyProtocolException($"A RESP {type} cannot declare a null length.");
+        }
+
         return (int)value;
     }
 
@@ -333,7 +357,10 @@ internal sealed class RespReader
     {
         var value = ParseInt64(text, "length");
         if (value < 0 || value > int.MaxValue)
+        {
             throw new ValkeyProtocolException("A streamed chunk length is outside the supported range.");
+        }
+
         return (int)value;
     }
 
@@ -347,15 +374,20 @@ internal sealed class RespReader
     {
         var declared = (long)count * valuesPerEntry;
         if (declared > _maxResponseElements - _frameElements)
+        {
             throw new ValkeyProtocolException(
                 $"A RESP {type} declares {count} entries, which exceeds the configured limit of "
                     + $"{_maxResponseElements} values per reply."
             );
+        }
+
         if (declared * MinimumElementBytes > _maxResponseBytes - _frameBytes)
+        {
             throw new ValkeyProtocolException(
                 $"A RESP {type} declares {count} entries, which cannot fit in the configured limit of "
                     + $"{_maxResponseBytes} bytes."
             );
+        }
     }
 
     private async ValueTask<string> ReadAsciiLineAsync(CancellationToken cancellationToken) =>
@@ -367,7 +399,9 @@ internal sealed class RespReader
         while (true)
         {
             if (_offset == _length)
+            {
                 await FillAsync(cancellationToken).ConfigureAwait(false);
+            }
 
             var available = _buffer.AsSpan(_offset, _length - _offset);
             var delimiter = available.IndexOf((byte)'\r');
@@ -390,7 +424,10 @@ internal sealed class RespReader
                 _offset++;
                 CountBytes(1);
                 if (await ReadByteAsync(cancellationToken).ConfigureAwait(false) != (byte)'\n')
+                {
                     throw new ValkeyProtocolException("RESP line ended with CR not followed by LF.");
+                }
+
                 return result;
             }
 
@@ -405,12 +442,18 @@ internal sealed class RespReader
     private async ValueTask<byte[]> ReadExactAsync(int count, CancellationToken cancellationToken)
     {
         if (count > _maxResponseBytes - _frameBytes)
+        {
             throw new ValkeyProtocolException($"RESP frame exceeds the configured limit of {_maxResponseBytes} bytes.");
+        }
+
         var result = new byte[count];
         for (var written = 0; written < count; )
         {
             if (_offset == _length)
+            {
                 await FillAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             var available = Math.Min(count - written, _length - _offset);
             _buffer.AsSpan(_offset, available).CopyTo(result.AsSpan(written));
             _offset += available;
@@ -426,13 +469,18 @@ internal sealed class RespReader
             await ReadByteAsync(cancellationToken).ConfigureAwait(false) != (byte)'\r'
             || await ReadByteAsync(cancellationToken).ConfigureAwait(false) != (byte)'\n'
         )
+        {
             throw new ValkeyProtocolException("RESP bulk value is not followed by CRLF.");
+        }
     }
 
     private async ValueTask<byte> ReadByteAsync(CancellationToken cancellationToken)
     {
         if (_offset == _length)
+        {
             await FillAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         CountBytes(1);
         return _buffer[_offset++];
     }
@@ -442,28 +490,36 @@ internal sealed class RespReader
         _length = await _stream.ReadAsync(_buffer, cancellationToken).ConfigureAwait(false);
         _offset = 0;
         if (_length == 0)
+        {
             throw new EndOfStreamException("The Valkey server closed the connection mid-response.");
+        }
     }
 
     private void CountBytes(int count)
     {
         _frameBytes = checked(_frameBytes + count);
         if (_frameBytes > _maxResponseBytes)
+        {
             throw new ValkeyProtocolException($"RESP frame exceeds the configured limit of {_maxResponseBytes} bytes.");
+        }
     }
 
     private void EnsureBytesFit(int count)
     {
         if (count > _maxResponseBytes - _frameBytes)
+        {
             throw new ValkeyProtocolException($"RESP frame exceeds the configured limit of {_maxResponseBytes} bytes.");
+        }
     }
 
     private void CountElement()
     {
         _frameElements++;
         if (_frameElements > _maxResponseElements)
+        {
             throw new ValkeyProtocolException(
                 $"The reply contains more than the configured limit of {_maxResponseElements} values."
             );
+        }
     }
 }

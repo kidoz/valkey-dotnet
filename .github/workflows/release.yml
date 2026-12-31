@@ -101,7 +101,9 @@ jobs:
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
 
       - name: Check formatting
-        run: dotnet csharpier check .
+        run: |
+          dotnet format style ValkeyDotNet.slnx --no-restore --verify-no-changes --diagnostics IDE0011 --severity error
+          dotnet csharpier check .
 
       - name: Build
         run: >

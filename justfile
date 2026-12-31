@@ -285,12 +285,14 @@ allocation-workload operation:
 allocation-report trace_path workload_path:
     dotnet run -c Release --project {{ benchmarks }} -- --allocation-report '{{ trace_path }}' '{{ workload_path }}'
 
-# Format all C# and project files with CSharpier.
+# Apply the brace rule before CSharpier lays out the result.
 format: tools
+    dotnet format style {{ solution }} --diagnostics IDE0011 --severity error
     dotnet csharpier format .
 
-# Fail if any file is not CSharpier-formatted.
+# Verify both the brace rule and CSharpier formatting.
 format-check: tools
+    dotnet format style {{ solution }} --verify-no-changes --diagnostics IDE0011 --severity error
     dotnet csharpier check .
 
 # Produce the NuGet package in ./artifacts.

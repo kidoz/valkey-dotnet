@@ -12,7 +12,9 @@ internal static class ClusterHashSlot
         {
             crc ^= (ushort)(value << 8);
             for (var bit = 0; bit < 8; bit++)
+            {
                 crc = (ushort)((crc & 0x8000) != 0 ? (crc << 1) ^ 0x1021 : crc << 1);
+            }
         }
         return crc & (Count - 1);
     }
@@ -21,7 +23,9 @@ internal static class ClusterHashSlot
     {
         var openingBrace = key.IndexOf((byte)'{');
         if (openingBrace < 0)
+        {
             return key;
+        }
 
         var tagged = key[(openingBrace + 1)..];
         var closingBrace = tagged.IndexOf((byte)'}');

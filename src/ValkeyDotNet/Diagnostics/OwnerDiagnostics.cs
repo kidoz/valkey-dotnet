@@ -59,12 +59,17 @@ internal static class OwnerDiagnostics
             var result = await operation().ConfigureAwait(false);
             // Pipeline errors are still returned in place. Telemetry never turns them into exceptions.
             if (result is IReadOnlyList<RespValue> replies)
+            {
                 for (var i = 0; i < replies.Count; i++)
+                {
                     if (replies[i].Type is RespType.SimpleError or RespType.BlobError)
                     {
                         error = "server";
                         break;
                     }
+                }
+            }
+
             return result;
         }
         catch (Exception exception)
@@ -78,10 +83,16 @@ internal static class OwnerDiagnostics
             Interlocked.Decrement(ref _activeOperations);
             TagList tags = new() { { "valkey.operation.kind", kind } };
             if (error is not null)
+            {
                 tags.Add("error.type", error);
+            }
+
             Add(Operations, tags);
             if (error is not null)
+            {
                 Add(OperationFailures, tags);
+            }
+
             Record(OperationDuration, elapsed, tags);
             StopActivity(activity, parent, error);
         }
@@ -137,7 +148,10 @@ internal static class OwnerDiagnostics
         try
         {
             if (Source?.HasListeners() != true)
+            {
                 return null;
+            }
+
             var name = kind == "connect" ? "valkey.connect" : "valkey";
             var activityKind = kind == "connect" ? ActivityKind.Internal : ActivityKind.Client;
             KeyValuePair<string, object?>[] tags =

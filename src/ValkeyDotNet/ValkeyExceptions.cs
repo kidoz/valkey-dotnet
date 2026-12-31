@@ -75,7 +75,10 @@ public sealed class ValkeyConnectionException : ValkeyException, IValkeyCommandF
         : base(message, innerException)
     {
         if (!Enum.IsDefined(deliveryStatus))
+        {
             throw new ArgumentOutOfRangeException(nameof(deliveryStatus));
+        }
+
         DeliveryStatus = deliveryStatus;
     }
 

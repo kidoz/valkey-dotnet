@@ -39,9 +39,14 @@ public sealed class ValkeyScriptTests
             for (var round = 0; round < 2; round++)
             {
                 for (var i = 0; i < callers; i++)
+                {
                     Assert.Equal("EVALSHA", (await session.ReadCommandAsync())[0]);
+                }
+
                 for (var i = 0; i < callers; i++)
+                {
                     await session.SendAsync("-NOSCRIPT No matching script.\r\n");
+                }
 
                 Assert.Equal("EVALSHA", (await session.ReadCommandAsync())[0]);
                 await session.SendAsync("-NOSCRIPT No matching script.\r\n");
@@ -165,7 +170,9 @@ public sealed class ValkeyScriptTests
             }
             Assert.Equal("EVAL", (await session.ReadCommandAsync())[0]);
             if (disconnect)
+            {
                 session.Close();
+            }
             else
             {
                 await session.SendAsync("-NOSCRIPT No matching script.\r\n");

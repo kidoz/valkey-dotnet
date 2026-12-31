@@ -79,7 +79,9 @@ public sealed partial class ValkeyClusterIntegrationTests
     {
         var endpointText = Environment.GetEnvironmentVariable("VALKEYDOTNET_CLUSTER_ENDPOINTS");
         if (string.IsNullOrWhiteSpace(endpointText))
+        {
             Assert.Skip("Set VALKEYDOTNET_CLUSTER_ENDPOINTS to run the live Valkey Cluster test.");
+        }
 
         var seeds = endpointText
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -175,7 +177,10 @@ public sealed partial class ValkeyClusterIntegrationTests
     {
         var separator = value.AsSpan().LastIndexOf(':');
         if (separator <= 0)
+        {
             throw new FormatException($"Cluster endpoint '{value}' must contain a host and port.");
+        }
+
         var host = value[..separator].Trim('[', ']');
         var port = int.Parse(value[(separator + 1)..], CultureInfo.InvariantCulture);
         return new ValkeyClusterEndpoint(host, port);
@@ -188,7 +193,9 @@ public sealed partial class ValkeyClusterIntegrationTests
             var key = prefix + ':' + index.ToString(CultureInfo.InvariantCulture);
             var slot = ValkeyClusterClient.GetHashSlot(key);
             if (slot >= minimumSlot && slot <= maximumSlot)
+            {
                 return key;
+            }
         }
     }
 }
