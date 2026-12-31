@@ -27,6 +27,20 @@ One connection per node already multiplexes concurrent commands. Increase `Conne
 separate workloads—especially blocking commands—need isolation from FIFO response head-of-line
 blocking; it is not required for ordinary request concurrency.
 
+## Upgrade from 1.3.0
+
+Check every seed before deploying 1.4.0. If you have set `MaxPendingRequests = 1`, raise it
+to at least two so the client can send `ASKING` and the redirected command together. To keep
+one pending slot, set `MaxRedirects = 0` and handle `ValkeyClusterException` when a redirect arrives.
+The default settings already meet the new requirement.
+
+Allow enough time in each seed's `ConnectTimeout` for TLS, authentication and topology discovery,
+including a possible fallback from `CLUSTER SHARDS` to `CLUSTER SLOTS`. Test explicit refresh
+under typical load. A timed-out refresh leaves the previous map in use.
+
+If a pipeline is cancelled after dispatch, inspect `ValkeyCommandCanceledException.DeliveryStatus`.
+Reconcile any writes that may have reached a node before retrying the batch.
+
 ## Send a generic command
 
 Supply the routing key separately. It tells the client which slot and primary should receive the

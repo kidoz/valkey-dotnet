@@ -61,7 +61,7 @@ Recovery happens on the physical connection selected by the cluster client. Each
 `ASK` target pipelines a fresh `ASKING` with that attempt, including the `EVAL` fallback. `MOVED`
 updates the slot owner through the normal bounded redirect path. A failed transport is never replayed.
 
-The unreleased implementation starts timing before copying keys and arguments and calculating
+Starting in 1.4.0, the client starts timing before copying keys and arguments and calculating
 cluster slots. Synchronous preparation can finish after the deadline, in which case the
 first command remains unsent and the timeout reports `NotSent`.
 

@@ -117,8 +117,8 @@ catch (ValkeyException exception)
 ```
 
 Keep connection options, server text and values out of production logs. Exception messages
-and `RespValue.ToString()` can contain application data. In the unreleased client, log
-only [reply metadata](../reference/resp-values.md#tometadatastring-unreleased) with this call.
+and `RespValue.ToString()` can contain application data. In 1.4.0 and later, log
+only [reply metadata](../reference/resp-values.md#tometadatastring) with this call.
 
 ```csharp
 logger.LogDebug("Valkey reply {ReplyMetadata}", reply.ToMetadataString());

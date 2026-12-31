@@ -1,18 +1,22 @@
 # Changelog
 
-## Unreleased
+## [1.4.0] - 2027-01-01
 
 ### Changed
 
-- Cluster seeds require at least two pending requests when redirects are enabled. Set
-  `MaxRedirects = 0` to use a single pending slot without redirects.
+- **Upgrade note** — If any seed uses `MaxPendingRequests = 1`, raise it to at least two
+  for `ASKING` and the redirected command, or set `MaxRedirects = 0` to disable redirects.
+  With redirects enabled, validation rejects a single pending slot before connecting.
+  The default of 1,024 is unchanged.
 - Each cluster seed's `ConnectTimeout` now includes discovery. Explicit topology refresh has
-  the same budget. MOVED updates copy only the affected slot page and its index.
+  the same budget. Allow time for setup and discovery, including the `CLUSTER SLOTS` fallback.
+- `MOVED` updates copy only the affected slot page and its index.
 
 ### Fixed
 
 - Preserve delivery uncertainty when cancelling partially dispatched cluster pipelines and
-  when replacement setup fails after an ambiguous command.
+  when replacement setup fails after an ambiguous command. Check `DeliveryStatus` before
+  retrying. A command marked `MayHaveBeenSent` may already have taken effect.
 - Include script preparation and key routing in the original operation deadline.
 
 ### Added

@@ -7,7 +7,7 @@ An asynchronous key-routed client for Valkey Cluster. Implements `IAsyncDisposab
 
 Namespace: `ValkeyDotNet`.
 
-## Unreleased changes
+## Changes in 1.4.0
 
 - Each seed gets one `ConnectTimeout` for opening the socket, setup, discovery and fallback.
   Expiry closes that attempt and advances to the next seed. Caller cancellation ends discovery.

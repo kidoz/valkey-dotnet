@@ -64,7 +64,9 @@ binary payloads; `AsString()` will replace invalid sequences.
 `ThrowIfError()` is the intended call on every element of an `ExecutePipelineAsync` result, which
 returns errors in place instead of throwing.
 
-## `ToMetadataString()` (unreleased)
+## `ToMetadataString()`
+
+Available since 1.4.0.
 
 Returns the type alone for null, boolean, integer and double replies. Strings, errors and big
 numbers include the byte length, such as `BlobString(11)`. Collections include the member

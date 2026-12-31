@@ -18,9 +18,9 @@ with RESP2, RESP3, TLS, pipelining, and cluster routing.
 
 ## Status
 
-ValkeyDotNet 1.3.0 is a stable release for standalone Valkey and primary-routed Valkey
-Cluster workloads. Supported features are implemented and tested; unsupported behavior fails
-explicitly. See the [changelog](CHANGELOG.md) for release notes.
+ValkeyDotNet 1.4.0 supports standalone Valkey and primary-routed Valkey Cluster workloads.
+Before upgrading, check the [cluster configuration changes](docs/how-to/use-cluster.md#upgrade-from-130)
+and [release notes](CHANGELOG.md).
 
 ValkeyDotNet implements **its own** managed RESP protocol. The shipping library has **zero** runtime
 package dependencies — no Rust core, no native library, no code generation, no third-party NuGet
@@ -49,7 +49,7 @@ Implemented:
   [endpoint authorization](docs/reference/valkey-cluster-client.md#options) for authenticated clusters
 - Opt-in owner [metrics and tracing](docs/reference/diagnostics.md), free of command or payload capture
 
-Not included in 1.3.0: replica reads, cluster-wide scans, Sentinel discovery, and general-purpose
+Version 1.4.0 excludes replica reads, cluster-wide scans, Sentinel discovery and general-purpose
 pooling. See
 [the connection model](docs/explanation/connection-model.md) for why, and
 [why managed-only](docs/explanation/why-managed-only.md) for the positioning.
@@ -66,7 +66,7 @@ before sending ACL credentials and [authorize cluster destinations](docs/how-to/
 ## Installation
 
 ```xml
-<PackageReference Include="ValkeyDotNet" Version="1.3.0" />
+<PackageReference Include="ValkeyDotNet" Version="1.4.0" />
 ```
 
 ## Documentation

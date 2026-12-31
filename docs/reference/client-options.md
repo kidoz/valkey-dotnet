@@ -47,9 +47,9 @@ nothing and leaks nothing.
 
 Passing `null` options to `ConnectAsync` uses a default-constructed instance.
 
-In the unreleased client, each cluster seed's `ConnectTimeout` includes topology discovery.
+In 1.4.0, each cluster seed's `ConnectTimeout` includes topology discovery.
 Cluster configurations with redirects enabled require at least two pending requests per seed.
-See [cluster lifecycle](valkey-cluster-client.md#unreleased-changes).
+See [cluster lifecycle](valkey-cluster-client.md#changes-in-140).
 
 ## Bounds
 

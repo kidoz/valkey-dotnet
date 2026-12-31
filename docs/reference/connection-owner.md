@@ -29,7 +29,7 @@ wait. The bounded connection cycle can finish for other callers, even if all cur
 Disposing the owner cancels the cycle itself. Cancellation after command enqueue and isolated
 deadline draining retain the physical client's existing semantics.
 
-In the unreleased client, if a replacement handshake fails after an ambiguous command,
+In 1.4.0, if a replacement handshake fails after an ambiguous command,
 that operation receives `ValkeyConnectionException` with `MayHaveBeenSent`. Its inner
 exception describes setup. A terminal setup error remains available to subsequent callers
 through the owner's `Faulted` state.

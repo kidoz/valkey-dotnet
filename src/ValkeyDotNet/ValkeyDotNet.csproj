@@ -3,7 +3,7 @@
         <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
         <PackageId>ValkeyDotNet</PackageId>
-        <Version>1.3.0</Version>
+        <Version>1.4.0</Version>
         <Description>A .NET client library for Valkey</Description>
         <Authors>Aleksandr Pavlov</Authors>
         <Copyright>Copyright (c) 2026 Aleksandr Pavlov</Copyright>
@@ -12,7 +12,7 @@
         <RepositoryType>git</RepositoryType>
         <PackageLicenseExpression>MIT</PackageLicenseExpression>
         <PackageReadmeFile>README.md</PackageReadmeFile>
-        <PackageReleaseNotes>Adds authenticated cluster endpoint authorization and complete standalone MULTI/EXEC transaction pipelines: one pipeline must span MULTI through EXEC or DISCARD, MULTI approval is awaited before the body is sent, and an uncertain exit retires the connection. Cluster calls reject transaction controls. Redirected commands and scripts preserve earlier delivery and the full operation timeout, pipeline deadlines include enumeration and encoding, failed discovery connections are disposed and closed node capacity is reclaimed, and shards without slots or null preferred endpoints are handled.</PackageReleaseNotes>
+        <PackageReleaseNotes>Cluster discovery and refresh now share the seed's connection timeout with setup. With redirects enabled, each seed requires MaxPendingRequests of at least two. Set MaxRedirects to zero for a single pending slot. Cancellation and recovery preserve earlier delivery uncertainty. Script deadlines include argument preparation and routing. MOVED updates copy one slot page and its index. Use RespValue.ToMetadataString() for diagnostics without payloads.</PackageReleaseNotes>
         <PackageTags>valkey;redis;resp;cache;database</PackageTags>
         <!--
       Suppressions for AnalysisLevel=latest-all. Each is a deliberate design decision;
