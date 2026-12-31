@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 
@@ -120,6 +121,17 @@ internal sealed class OwnedBenchmarkServer : IAsyncDisposable
             Port = int.Parse(bindings[0].GetProperty("HostPort").GetString()!, CultureInfo.InvariantCulture);
             ImageId = node.GetProperty("Image").GetString()!;
         }
+        await WaitUntilReadyAsync(ProbeAsync, token);
+    }
+
+    private async Task<string> ProbeAsync(CancellationToken token)
+    {
+        await using var client = await ValkeyClient.ConnectAsync(Options(ValkeyProtocol.Resp3), token);
+        return await client.PingAsync(token);
+    }
+
+    internal static async Task WaitUntilReadyAsync(Func<CancellationToken, Task<string>> probe, CancellationToken token)
+    {
         using var readiness = CancellationTokenSource.CreateLinkedTokenSource(token);
         readiness.CancelAfter(TimeSpan.FromSeconds(30));
         while (true)
@@ -127,17 +139,16 @@ internal sealed class OwnedBenchmarkServer : IAsyncDisposable
             readiness.Token.ThrowIfCancellationRequested();
             try
             {
-                await using var client = await ValkeyClient.ConnectAsync(
-                    Options(ValkeyProtocol.Resp3),
-                    readiness.Token
-                );
-                if (await client.PingAsync(readiness.Token) == "PONG")
+                if (await probe(readiness.Token) != "PONG")
                 {
-                    break;
+                    throw new InvalidOperationException("The owned server did not reply PONG to PING.");
                 }
+                return;
             }
-            catch (ValkeyConnectionException)
+            catch (Exception error)
+                when (error is IOException or SocketException or TimeoutException or ValkeyConnectionException)
             {
+                // Docker can expose the port before Valkey accepts HELLO. Only retry this startup probe.
                 await Task.Delay(100, readiness.Token);
             }
         }
