@@ -128,18 +128,15 @@ public sealed class ValkeyClusterSubscriber : IAsyncDisposable
     )
     {
         var recovery = _options.EnableTopologyRecovery
-            ? new ShardSubscriptionRecovery(
-                _options.Cluster.MaxRedirects,
-                async (source, redirect, recoveryToken) =>
+            ? new ShardSubscriptionRecovery(_options.Cluster.MaxRedirects, async (source, redirect, recoveryToken) =>
+            {
+                if (redirect is not null)
                 {
-                    if (redirect is not null)
-                    {
-                        return (_cluster.GetSubscriptionRedirectOptions(redirect, name, source), true);
-                    }
-                    await RefreshRoutesAsync(recoveryToken).ConfigureAwait(false);
-                    return (_cluster.GetSubscriptionNodeOptions(name), false);
+                    return (_cluster.GetSubscriptionRedirectOptions(redirect, name, source), true);
                 }
-            )
+                await RefreshRoutesAsync(recoveryToken).ConfigureAwait(false);
+                return (_cluster.GetSubscriptionNodeOptions(name), false);
+            })
             : null;
         var subscriber = await ValkeySubscriber
             .ConnectClusterAsync(_options.CreateSubscriberOptions(node), asking, recovery, token)

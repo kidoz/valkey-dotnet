@@ -77,8 +77,7 @@ public sealed partial class ValkeyClusterClient
     {
         ThrowIfDisposed();
         var slot = GetHashSlot(channel);
-        var endpoint =
-            Volatile.Read(ref _slots)[slot]
+        var endpoint = Volatile.Read(ref _slots)[slot]
             ?? throw new ValkeyClusterException("No primary is known for the shard channel.");
         return CreateNodeOptions(endpoint);
     }

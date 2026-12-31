@@ -214,9 +214,8 @@ public sealed partial class ValkeyConnectionOwner : IAsyncDisposable
         string kind,
         CancellationToken cancellationToken
     ) =>
-        OwnerDiagnostics.TrackOperationAsync(
-            kind,
-            () => RunCoreAsync(operation, deadline, retryable, cancellationToken)
+        OwnerDiagnostics.TrackOperationAsync(kind, () =>
+            RunCoreAsync(operation, deadline, retryable, cancellationToken)
         );
 
     private async Task<T> RunCoreAsync<T>(

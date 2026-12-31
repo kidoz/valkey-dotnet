@@ -152,8 +152,7 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
         ThrowIfDisposed();
 
         var slot = ClusterHashSlot.Calculate(routingKey.Bytes.Span);
-        var endpoint =
-            Volatile.Read(ref _slots)[slot]
+        var endpoint = Volatile.Read(ref _slots)[slot]
             ?? throw new ValkeyClusterException($"No primary node is known for cluster slot {slot}.");
         var asking = false;
 
@@ -273,8 +272,8 @@ public sealed partial class ValkeyClusterClient : IAsyncDisposable
             }
             ValkeyClient.EnsureCommandSupported(clusterCommand.Command);
             var slot = ClusterHashSlot.Calculate(clusterCommand.RoutingKey.Bytes.Span);
-            var endpoint =
-                slotMap[slot] ?? throw new ValkeyClusterException($"No primary node is known for cluster slot {slot}.");
+            var endpoint = slotMap[slot]
+                ?? throw new ValkeyClusterException($"No primary node is known for cluster slot {slot}.");
             if (!groups.TryGetValue(endpoint, out var group))
             {
                 group = [];
