@@ -1,7 +1,7 @@
 # Performance baseline
 
-Measured protocol-code costs. These are **local** measurements of encoding and parsing only — they
-contain no network round trip and are not throughput figures for a real Valkey deployment.
+These **local** measurements cover encoding, parsing and [cluster slot updates](#cluster-slot-updates).
+They exclude network round trips.
 
 Separate [real-server cache/lock observations](roundtrip-performance.md) now cover round trips,
 shared-socket contention, request latency percentiles, and process-wide managed allocations.
@@ -16,7 +16,7 @@ and record the buffered bulk-length optimization: 64 fewer bytes per unfragmente
 with paired before/after codec and real-server measurements. The original two measurements below
 remain historical and unchanged.
 
-## Measurement environment
+## Codec measurement environment
 
 | Field | Value |
 |---|---|
@@ -68,3 +68,22 @@ Complete unsigned decimal bulk-length headers now parse directly from the existi
 buffer. The entire header is charged to the frame budget before payload allocation. Other forms
 and incomplete headers retain the existing bounded line parser; returned payloads remain owned
 arrays, not pooled or borrowed connection memory.
+
+## Cluster slot updates
+
+On 1 January 2027, two BenchmarkDotNet 0.15.8 ShortRun executions compared the previous flat array
+with the [paged slot map](../explanation/connection-model.md#one-client-is-one-socket) on an Apple
+M4 Max, macOS arm64, .NET 10.0.16. One writer changed one slot per operation and alternated
+destinations after every 16,384 updates. Both strategies used atomic publication.
+
+| Strategy | Median time per update, run 1 | Median time per update, run 2 | Allocated per update, both runs |
+|---|---:|---:|---:|
+| Clone the entire array | 23.120 µs | 23.843 µs | 384.11 KiB |
+| Copy the affected page and index | 226.36 ns | 254.40 ns | 4.07 KiB |
+
+Each run used one launch, three warmup iterations and three measured iterations. The medians
+summarize iteration averages. Allocation fell by 98.9% in both runs. These results cover only
+publication of a changed slot after `MOVED`. They exclude contention, ordinary lookups, full
+refreshes and end-to-end migration latency.
+
+Reproduce with `just bench --filter '*ClusterSlotBenchmarks*'`.

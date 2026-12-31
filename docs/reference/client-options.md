@@ -47,6 +47,10 @@ nothing and leaks nothing.
 
 Passing `null` options to `ConnectAsync` uses a default-constructed instance.
 
+In the unreleased client, each cluster seed's `ConnectTimeout` includes topology discovery.
+Cluster configurations with redirects enabled require at least two pending requests per seed.
+See [cluster lifecycle](valkey-cluster-client.md#unreleased-changes).
+
 ## Bounds
 
 `MaxPendingRequests` bounds multiplexer bookkeeping and applies to each command inside a pipeline.

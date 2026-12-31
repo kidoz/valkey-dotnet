@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Cluster seeds require at least two pending requests when redirects are enabled. Set
+  `MaxRedirects = 0` to use a single pending slot without redirects.
+- Each cluster seed's `ConnectTimeout` now includes discovery. Explicit topology refresh has
+  the same budget. MOVED updates copy only the affected slot page and its index.
+
+### Fixed
+
+- Preserve delivery uncertainty when cancelling partially dispatched cluster pipelines and
+  when replacement setup fails after an ambiguous command.
+- Include script preparation and key routing in the original operation deadline.
+
+### Added
+
+- `RespValue.ToMetadataString()` describes reply type and size without displaying values.
+- Opt-in TLS integration tests for commands, tracking, subscriptions and three-primary routing.
+
 ## [1.3.0] - 2026-12-12
 
 ### Changed

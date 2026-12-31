@@ -112,6 +112,10 @@ The caller's token was cancelled after the command entered the FIFO pending queu
 write or abandoned reply cannot desynchronize other callers. Cancellation before enqueue remains a
 plain `OperationCanceledException` and sends nothing.
 
+In the unreleased client, cancellation between attempts or across cluster groups preserves
+earlier delivery. A completed attempt does not require socket retirement. Only cancellation
+during outstanding command I/O invalidates that connection.
+
 ## `ValkeyCommandTimeoutException`
 
 The explicit timeout passed to `ExecuteWithDeadlineAsync` or `ExecutePipelineWithDeadlineAsync`

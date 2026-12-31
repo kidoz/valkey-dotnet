@@ -7,6 +7,18 @@ An asynchronous key-routed client for Valkey Cluster. Implements `IAsyncDisposab
 
 Namespace: `ValkeyDotNet`.
 
+## Unreleased changes
+
+- Each seed gets one `ConnectTimeout` for opening the socket, setup, discovery and fallback.
+  Expiry closes that attempt and advances to the next seed. Caller cancellation ends discovery.
+  Explicit refresh uses the successful seed's budget across acquisition and discovery. Expiry
+  leaves the previous map published and late replies follow the normal drain policy.
+- With `MaxRedirects > 0`, every seed must set `MaxPendingRequests >= 2` for the
+  `ASKING` pair. Validation occurs before any socket opens. With redirects disabled, one slot is valid.
+- Cancelling a pipeline after any node group completed or may have sent commands raises
+  `ValkeyCommandCanceledException` with `MayHaveBeenSent`. A group that already completed
+  keeps its connection. Cancellation before admission of every group remains ordinary cancellation.
+
 ## Lifecycle
 
 ```csharp

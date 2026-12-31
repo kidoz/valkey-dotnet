@@ -3,6 +3,15 @@
 This page separates implemented experiments from executed evidence. It is not a cache/lock
 production-readiness certification.
 
+## Loopback TLS — 2027-01-01
+
+Both [TLS integration tests](../how-to/run-live-integration-tests.md#verify-tls-on-loopback) passed
+on macOS arm64 with .NET 11.0.1 in Release against Valkey 9.1.2 using RESP3. The tests pinned a
+temporary self-signed server certificate and checked its hostname and validity dates. The standalone
+test verified a write, tracking invalidation and Pub/Sub delivery. The cluster test refreshed the
+topology and confirmed three distinct primary IDs through routed commands. The run covered healthy
+connections only. TLS recovery, certificate rotation and live ACL scenarios remain separate checks.
+
 ## Linux descriptor probe — 2026-09-06
 
 The concurrent recovery runner now reads Linux client descriptor counts from `/proc/self/fd`, with
@@ -481,7 +490,7 @@ restorations. Binary default/broadcast invalidations, NOLOOP, loss resets, repla
 prefix delivery, zero queue overflows, and writer isolation were verified. All three fresh owned
 containers were removed with zero keys remaining; existing containers were unchanged. See the
 [tracking evidence and limits](client-tracking.md#live-tracking-matrix--2026-09-05).
-Tracking server restart, partitions, live TLS, and prolonged soak remain unverified.
+Tracking server restart, partitions, live TLS recovery, and prolonged soak remain unverified.
 
 Sharded Pub/Sub passed two live RESP2/RESP3 cases on 2026-09-05 against a fresh three-primary
 Valkey 9.1.2 cluster. Binary delivery across all three slot ranges, independent duplicate handles,

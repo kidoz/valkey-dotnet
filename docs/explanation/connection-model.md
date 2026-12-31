@@ -12,6 +12,11 @@ bounded, configurable number of connections per primary and routes keys through 
 replaceable slot map. Every connection has exactly one response reader and the same ordering and
 cancellation rules described below.
 
+The map groups 16,384 slots into 128 pages. A `MOVED` redirect that changes the owner copies one
+page and the page index, then atomically publishes the new snapshot. If another update wins the
+race, the writer retries against the latest snapshot. Readers can finish with the snapshot they
+already hold. A full topology refresh builds a complete replacement before publishing it.
+
 ## Why replies must stay in order
 
 RESP has no request identifiers. The protocol is a stream of framed values, and the only thing tying

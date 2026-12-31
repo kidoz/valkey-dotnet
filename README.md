@@ -60,6 +60,9 @@ pooling. See
 - A reachable Valkey server (default port 6379). Verified against Valkey 9.1, 8.1, and 7.2 —
   see [compatibility](docs/reference/valkey-compatibility.md).
 
+The default localhost connection uses plaintext. For production, [enable TLS](docs/how-to/connect-over-tls.md)
+before sending ACL credentials and [authorize cluster destinations](docs/how-to/use-cluster.md#authorize-cluster-destinations).
+
 ## Installation
 
 ```xml

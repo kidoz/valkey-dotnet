@@ -61,6 +61,10 @@ Recovery happens on the physical connection selected by the cluster client. Each
 `ASK` target pipelines a fresh `ASKING` with that attempt, including the `EVAL` fallback. `MOVED`
 updates the slot owner through the normal bounded redirect path. A failed transport is never replayed.
 
+The unreleased implementation starts timing before copying keys and arguments and calculating
+cluster slots. Synchronous preparation can finish after the deadline, in which case the
+first command remains unsent and the timeout reports `NotSent`.
+
 The explicit deadline covers recovery waits and all command attempts; the cluster version also
 covers connection acquisition and redirects. An expired in-flight attempt retains its FIFO slot
 under `ResponseDrainTimeout`. After an earlier attempt was sent, later recovery timeouts conservatively

@@ -73,6 +73,28 @@ VALKEYDOTNET_CLUSTER_MAPPED_HOST=127.0.0.1 \
 dotnet run --project tests/ValkeyDotNet.IntegrationTests
 ```
 
+## Verify TLS on loopback
+
+Use a disposable TLS standalone server and a disposable three-primary TLS cluster with
+ports published unchanged on `127.0.0.1`. The two checks opt in independently. Each server
+must present a certificate valid for that IP. The cluster test maps announced hosts to
+loopback and accepts only the three configured ports. Use three primaries with balanced slot ranges.
+
+```bash
+VALKEYDOTNET_TLS_PORT=6385 \
+VALKEYDOTNET_TLS_CLUSTER_PORTS=16385,16386,16387 \
+dotnet run --project tests/ValkeyDotNet.IntegrationTests -c Release -- \
+  -class ValkeyDotNet.IntegrationTests.ValkeyTlsIntegrationTests
+```
+
+By default the platform validates the certificate. For a fixture using one self-signed leaf,
+set `VALKEYDOTNET_TLS_CERTIFICATE` to its public certificate file. This pins the exact certificate
+and checks its name and validity period. Keep the private key on the server.
+
+Verify that both cases ran without skips before recording TLS coverage. The standalone case
+writes a short-lived unique key, observes its tracking invalidation and checks Pub/Sub delivery.
+The cluster case refreshes topology and verifies three distinct node identities.
+
 ## Tear down
 
 ```bash

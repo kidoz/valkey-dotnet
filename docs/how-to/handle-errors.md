@@ -68,9 +68,12 @@ catch (ValkeyCommandTimeoutException exception)
 }
 ```
 
-The explicit deadline stops waiting for this operation without interrupting socket I/O. When it
-expires after enqueue, the background reader still drains the late reply, so unrelated callers and
-the connection remain usable. Do not blindly retry a mutation when `DeliveryStatus` is
+An isolated deadline lets an outstanding socket write finish before reporting expiry. A stalled
+write can therefore outlast the configured deadline. Use caller cancellation if you need to
+interrupt I/O and can accept losing the shared connection. The drain timeout starts when the
+client stops waiting for replies.
+
+After expiry the reader drains the late reply, keeping the connection usable for other callers. Do not blindly retry a mutation when `DeliveryStatus` is
 `MayHaveBeenSent`.
 
 For standalone transaction batches, reconnect after a timeout with an unresolved `MULTI`.
@@ -101,20 +104,25 @@ See [Pipeline commands](pipeline-commands.md) for per-reply handling.
 ```csharp
 catch (ValkeyCommandTimeoutException exception)
 {
-    logger.LogWarning(exception, "Valkey operation deadline elapsed");
+    logger.LogWarning("Valkey deadline elapsed with delivery {Delivery}", exception.DeliveryStatus);
 }
 catch (ValkeyCommandCanceledException exception)
 {
-    logger.LogWarning(exception, "Valkey operation was cancelled after enqueue");
+    logger.LogWarning("Valkey operation cancelled with delivery {Delivery}", exception.DeliveryStatus);
 }
 catch (ValkeyException exception)
 {
-    logger.LogError(exception, "Valkey operation failed");
+    logger.LogError("Valkey operation failed with {FailureType}", exception.GetType().Name);
 }
 ```
 
-Never log the exception alongside `ValkeyClientOptions`. `Password` and `Username` must not reach
-logs; log `Host`, `Port`, and `ErrorCode` instead.
+Keep connection options, server text and values out of production logs. Exception messages
+and `RespValue.ToString()` can contain application data. In the unreleased client, log
+only [reply metadata](../reference/resp-values.md#tometadatastring-unreleased) with this call.
+
+```csharp
+logger.LogDebug("Valkey reply {ReplyMetadata}", reply.ToMetadataString());
+```
 
 ## Related
 
