@@ -148,8 +148,8 @@ public sealed partial class ValkeyClusterSubscriberTests
     [Theory]
     [InlineData("ASK")]
     [InlineData("MOVED")]
-    [InlineData("ASK 0 private.invalid:6379")]
-    [InlineData("NOPERM private-payload")]
+    [InlineData("ASK 0 redaction-probe.invalid:6379")]
+    [InlineData("NOPERM redaction-probe-payload")]
     public async Task RecoveryRedirectExhaustionAndInvalidOrDeniedRepliesAreTerminal(string reply)
     {
         var trigger = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -166,7 +166,7 @@ public sealed partial class ValkeyClusterSubscriberTests
                     return;
                 }
                 await session.SendAsync(
-                    "-" + (reply is "ASK" or "MOVED" ? reply + " 16287 private.invalid:6379" : reply) + "\r\n"
+                    "-" + (reply is "ASK" or "MOVED" ? reply + " 16287 redaction-probe.invalid:6379" : reply) + "\r\n"
                 );
                 await session.ReadCommandAsync();
             }
@@ -180,7 +180,7 @@ public sealed partial class ValkeyClusterSubscriberTests
         trigger.SetResult();
         await handle.Completion.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
         Assert.NotNull(handle.Failure);
-        Assert.DoesNotContain("private", handle.Failure.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("redaction-probe", handle.Failure.ToString(), StringComparison.Ordinal);
         Assert.Equal(1, handle.ReconnectAttempts);
         Assert.Equal(0, handle.SuccessfulReconnects);
         Assert.Equal(1, subscriber.SubscriptionCount);

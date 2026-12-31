@@ -468,11 +468,11 @@ public sealed partial class ValkeyClusterSubscriberTests
     [InlineData(255)]
     public void AskParserRejectsNonAsciiAndControlBytes(byte value)
     {
-        byte[] text = [.. "ASK 16287 private"u8, value, .. ".invalid:6379"u8];
+        byte[] text = [.. "ASK 16287 redaction-probe"u8, value, .. ".invalid:6379"u8];
         var error = Assert.Throws<ValkeyClusterException>(() =>
             ValkeyDotNet.Cluster.ShardSubscriptionRedirectException.Parse(text)
         );
-        Assert.DoesNotContain("private", error.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("redaction-probe", error.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
