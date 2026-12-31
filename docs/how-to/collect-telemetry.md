@@ -1,7 +1,6 @@
 # Collect owner telemetry
 
-Use the development version; the published 1.0.0 package does not contain this API yet. Enable
-telemetry for each standalone owner you want to observe:
+With ValkeyDotNet 1.1.0 or later, enable telemetry for each standalone owner you want to observe.
 
 ```csharp
 await using var owner = new ValkeyConnectionOwner(new ValkeyConnectionOwnerOptions

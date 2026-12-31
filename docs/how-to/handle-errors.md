@@ -47,7 +47,7 @@ The physical `ValkeyClient` does not reconnect itself. After `ValkeyConnectionEx
 cancelled operation, the client is permanently invalidated — every subsequent call throws
 `ObjectDisposedException`. Build a new one.
 
-For managed replacement in the development version, use the
+For managed replacement, use the
 [standalone connection owner](recover-standalone-connections.md). Its ordinary methods do not replay
 failed commands; explicitly retryable methods require operation-specific authorization.
 
