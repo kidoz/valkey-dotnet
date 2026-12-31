@@ -471,7 +471,7 @@ public sealed partial class ValkeyClusterClientTests
         });
         await using var seed = seedServer;
         await using var cluster = await ValkeyClusterClient.ConnectAsync(
-            Options(seed.Port, maxPendingRequests: 1),
+            Options(seed.Port, maxPendingRequests: 1, maxRedirects: 0),
             token
         );
         var blocker = cluster.GetStringAsync(lowKey, token);
@@ -525,7 +525,7 @@ public sealed partial class ValkeyClusterClientTests
         });
         await using var seed = seedServer;
         await using var cluster = await ValkeyClusterClient.ConnectAsync(
-            Options(seed.Port, maxPendingRequests: 1),
+            Options(seed.Port, maxPendingRequests: 1, maxRedirects: 0),
             token
         );
         var lowCommand = new ValkeyClusterCommand(lowKey, new ValkeyCommand("INCR", lowKey));
@@ -1160,9 +1160,10 @@ public sealed partial class ValkeyClusterClientTests
         Assert.DoesNotContain(seed.ReceivedCommands, command => command[0] is "INCR" || command[0] == name);
     }
 
-    private static ValkeyClusterOptions Options(int seedPort, int maxPendingRequests = 1024) =>
+    private static ValkeyClusterOptions Options(int seedPort, int maxPendingRequests = 1024, int maxRedirects = 5) =>
         new()
         {
+            MaxRedirects = maxRedirects,
             SeedNodes =
             [
                 new ValkeyClientOptions
@@ -1201,7 +1202,9 @@ public sealed partial class ValkeyClusterClientTests
             var key = "slot-key-" + index.ToString(CultureInfo.InvariantCulture);
             var slot = ValkeyClusterClient.GetHashSlot(key);
             if (slot >= minimumSlot && slot <= maximumSlot && key != except)
+            {
                 return key;
+            }
         }
     }
 

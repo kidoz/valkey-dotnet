@@ -228,6 +228,17 @@ public sealed partial class ValkeyClusterClientTests
         }
     }
 
+    [Fact]
+    public async Task RedirectsRequireCapacityForAskingBeforeConnecting()
+    {
+        await using var server = FakeValkeyServer.Start(s => s.ExpectHandshakeAsync());
+        var error = await Assert.ThrowsAsync<ArgumentException>(() =>
+            ValkeyClusterClient.ConnectAsync(Options(server.Port, 1), TestContext.Current.CancellationToken)
+        );
+        Assert.Contains("MaxPendingRequests", error.Message, StringComparison.Ordinal);
+        Assert.Empty(server.ReceivedCommands);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

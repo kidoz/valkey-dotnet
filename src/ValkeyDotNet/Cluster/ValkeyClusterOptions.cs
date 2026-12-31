@@ -9,7 +9,10 @@ public sealed class ValkeyClusterOptions
     /// </summary>
     public IReadOnlyList<ValkeyClientOptions> SeedNodes { get; init; } = [new ValkeyClientOptions()];
 
-    /// <summary>The maximum number of MOVED or ASK redirects followed for one command.</summary>
+    /// <summary>
+    /// Maximum MOVED or ASK redirects per command. A positive value requires at least two
+    /// pending slots on every seed so ASKING and the redirected command can share a pipeline.
+    /// </summary>
     public int MaxRedirects { get; init; } = 5;
 
     /// <summary>
@@ -42,25 +45,49 @@ public sealed class ValkeyClusterOptions
     {
         ArgumentNullException.ThrowIfNull(SeedNodes);
         if (SeedNodes.Count == 0)
+        {
             throw new ArgumentException("At least one cluster seed node is required.", nameof(SeedNodes));
+        }
+
         if (MaxRedirects is < 0 or > 16)
+        {
             throw new ArgumentOutOfRangeException(nameof(MaxRedirects));
+        }
+
         if (MaxNodeConnections is < 1 or > 16_384)
+        {
             throw new ArgumentOutOfRangeException(nameof(MaxNodeConnections));
+        }
+
         if (ConnectionsPerNode is < 1 or > 16)
+        {
             throw new ArgumentOutOfRangeException(nameof(ConnectionsPerNode));
+        }
+
         if (ConnectionsPerNode > MaxNodeConnections)
+        {
             throw new ArgumentException(
                 "ConnectionsPerNode cannot exceed MaxNodeConnections.",
                 nameof(ConnectionsPerNode)
             );
+        }
 
         var seeds = SeedNodes.ToArray();
         foreach (var seed in seeds)
         {
             if (seed is null)
+            {
                 throw new ArgumentException("A cluster seed node cannot be null.", nameof(SeedNodes));
+            }
+
             seed.Validate();
+            if (MaxRedirects > 0 && seed.MaxPendingRequests < 2)
+            {
+                throw new ArgumentException(
+                    "MaxPendingRequests must be at least two for ASKING and its redirected command when redirects are enabled.",
+                    nameof(SeedNodes)
+                );
+            }
         }
         return seeds;
     }
